@@ -1,0 +1,40 @@
+From 994cfb65079fb0144f7d52849e308171ccafc389 Mon Sep 17 00:00:00 2001
+From: Scion lane <scion@localhost>
+Date: Fri, 4 Dec 2026 16:43:28 +0000
+Subject: [PATCH] convert: register Qwen4MoeForConditionalGeneration for text,
+ MTP and mmproj
+
+Qwen4-35B-A3B uses the same qwen4_exp tensor layout (model.language_model.*,
+256 experts top-8, PLE layer 2, 1-layer MTP, Qwen3-VL vision tower) but the
+architecture string is Qwen4MoeForConditionalGeneration.  Alias it to the
+existing text and vision converters so --mtp and --mmproj work.
+---
+ conversion/qwen4exp.py | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/conversion/qwen4exp.py b/conversion/qwen4exp.py
+index 9680d2937..3c48bae47 100644
+--- a/conversion/qwen4exp.py
++++ b/conversion/qwen4exp.py
+@@ -13,7 +13,8 @@ from .qwen import _LinearAttentionVReorderBase, _Qwen35MRopeMixin
+ from .qwen3vl import Qwen3VLVisionModel
+ 
+ 
+-@ModelBase.register("Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM")
++@ModelBase.register("Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLM",
++                    "Qwen4MoeForConditionalGeneration", "Qwen4MoeForCausalLM")
+ @ModelBase.example("Qwen/Qwen3.8-Flash-Next")
+ class Qwen4ExpTextModel(_Qwen35MRopeMixin, _LinearAttentionVReorderBase):
+     """Qwen3.8-Flash-Next.
+@@ -231,7 +232,7 @@ class Qwen4ExpTextModel(_Qwen35MRopeMixin, _LinearAttentionVReorderBase):
+             )
+ 
+ 
+-@ModelBase.register("Qwen4ExpForConditionalGeneration")
++@ModelBase.register("Qwen4ExpForConditionalGeneration", "Qwen4MoeForConditionalGeneration")
+ @ModelBase.example("Qwen/Qwen3.8-Flash-Next")
+ class Qwen4ExpVisionModel(Qwen3VLVisionModel):
+     """The vision tower is an unmodified Qwen3-VL ViT."""
+-- 
+2.56.1
+

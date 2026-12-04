@@ -1,0 +1,146 @@
+{
+ "repo": "Qwen/Qwen4-35B-A3B-FP8",
+ "sha": null,
+ "tensor_count": 64361,
+ "shards": 33,
+ "layer_ids": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19,
+  20,
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36,
+  37,
+  38,
+  39
+ ],
+ "expert_layers": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19,
+  20,
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36,
+  37,
+  38,
+  39
+ ],
+ "ple_layers": [
+  1
+ ],
+ "ple_shards": 128,
+ "mtp_tensor_count": 1565,
+ "vision_tensor_count": 333,
+ "prefixes": [
+  [
+   "model.language_model",
+   62462
+  ],
+  [
+   "mtp.layers",
+   1558
+  ],
+  [
+   "model.visual",
+   333
+  ],
+  [
+   "mtp.hyper_connection_mixer",
+   3
+  ],
+  [
+   "lm_head.weight",
+   1
+  ],
+  [
+   "mtp.fc_embedding",
+   1
+  ],
+  [
+   "mtp.fc_hidden",
+   1
+  ],
+  [
+   "mtp.pre_fc_norm_embedding",
+   1
+  ],
+  [
+   "mtp.pre_fc_norm_hidden",
+   1
+  ]
+ ],
+ "representative_keys": [
+  "model.language_model.layers.0.linear_attn.in_proj_qkv.weight",
+  "model.language_model.layers.0.mlp.experts.0.gate_proj.weight",
+  "model.language_model.layers.0.mlp.experts.0.gate_proj.weight_scale_inv",
+  "model.language_model.layers.0.mlp.gate.weight",
+  "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight",
+  "model.visual.blocks.0.attn.qkv.weight",
+  "mtp.layers.0.mlp.experts.0.gate_proj.weight",
+  "mtp.layers.0.mlp.experts.0.gate_proj.weight_scale_inv",
+  "mtp.layers.0.mlp.gate.weight",
+  "mtp.layers.0.self_attn.q_proj.weight"
+ ]
+}

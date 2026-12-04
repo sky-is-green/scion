@@ -1,0 +1,37 @@
+# 4 Qwen — Qwen4-35B prep dossier
+
+**This folder is preparation only. It is not the Qwen4-35B project and does not
+run the 35B model.** The future 35B lane owns the pod, the export, the quant
+sweep, training and evals. This dossier gives it everything it needs to start
+without rediscovering the architecture or the Scion pipeline.
+
+## Read in this order
+
+1. `HANDOFF.md` — one page: what is ready, what is blocked, what to do first.
+2. `ARCHITECTURE.md` — Qwen4-35B-A3B geometry and tensor layout.
+3. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, pack, serve.
+4. `POD.md` — pod spec, cost, stages and approval gates.
+5. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
+6. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
+7. `PLAN.md` — prep phases and the proposed 35B plan (draft, not authorized).
+
+## Current state (2026-12-04)
+
+- Source chosen: `Qwen/Qwen4-35B-A3B-FP8`, 60.2 GB, ungated, Apache-2.0.
+- **Nothing downloaded locally.** The pod downloads the source.
+- Scion exporter patched for Qwen4-35B GDN geometry:
+  inner 4096, state 128, time-step rank 32, group 16.
+- `scion-llama.cpp` registers `Qwen4MoeForConditionalGeneration` for text,
+  `--mtp` and `--mmproj`.
+- `scion` and `scion-llama.cpp` branches `qwen4-35b-scion` pushed to GitHub:
+  - `scion` `b4b4617`
+  - `scion-llama.cpp` `994cfb650`
+- Reference config, model card and tensor index are under `reference/`.
+- No pod, no training, no export run.
+
+## Boundaries
+
+- Do not download the 60 GB checkpoint into this checkout.
+- Do not ternarise the vision tower; keep the mmproj F16.
+- Do not run a 300-step loop SFT from this folder; that is the future project.
+- MTP and vision are first-class requirements, not optional extras.

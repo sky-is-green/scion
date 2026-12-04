@@ -1,0 +1,100 @@
+# Looping adapter — Qwen4-35B scope proposal
+
+**Draft for the future 35B project. This prep lane does not train or port it.**
+The QFN work gives us the math, the PyTorch modules and the runtime lessons; the
+35B project decides the core band, T and data.
+
+## What the 3.8/QFN work already proved
+
+- Strata can run a T=2 loop on the ternary QFN: T=1 bit-exact, T=2 coherent,
+  cyclic two-card split, PLE on SSD, corrections intact (`strata qfn-loop`).
+- The public FP8 QFN adapter is **neutral** on the ternary body
+  (subset-30 T1 15/30, T2 16/30, McNemar p=1.0). It reduced tokens/truncations
+  but did not transfer capability. Do not assume a public adapter transfers.
+- The PyTorch side is built and tested:
+  - `moe/qwen4exp_loop.py`: 65.0M gated-workspace adapter — workspace entry,
+    cross-pass mixer, per-pass core LoRA, coda LoRA; T=1 bit-identical, T=2
+    forward/backward, public checkpoint loader (854/863 tensors).
+  - `moe/qwen4exp_proxy.py`: GGUF PLE row reader, compact banks, device map.
+  - `moe/qwen4exp_compact.py` / `q2_qfn_step.py`: compact loader/one-step rig.
+- Lessons:
+  - public adapters are recipe references, not drop-ins;
+  - PPL alone is not the gate; use paired long-CoT pass@1 + token efficiency;
+  - the first T2 request on a fresh engine can page-fault; warm/retry;
+  - 120B experts at 2-bit still cost ~1 h to encode and are uncomfortable on
+    2×20 GB + 30 GB.
+
+## Why Qwen4-35B is a better loop target
+
+| | QFN 176B | Qwen4-35B |
+|---|---:|---:|
+| total | 176B | 35B |
+| experts | 120.8B | ~32B |
+| experts @2-bit | ~32 GB | ~7 GB |
+| dense | 5.3B | ~2.8B |
+| PLE | 51.2B | 20B |
+| layers | 48 | 40 |
+| local step | uncomfortable | plausible |
+
+The 35B should fit a 2×20 GB + 30 GB box with compact banks and PLE on
+SSD/CPU, which makes a short SFT realistic.
+
+## Proposed adapter scope (to be confirmed)
+
+- **Core band:** 16 layers. Candidates: L8–24 (middle), L12–28, L16–32.
+  The QFN adapter used [16,32); Qwen4 has 40 layers and 10 blocks of 4, so a
+  block-aligned band is preferable.
+- **T:** 2 first, 3 only if T=2 is stable and the gain is real.
+- **Math:** the same gated workspace + cross-pass mixer + per-pass LoRA +
+  coda LoRA; T=1 identity mandatory.
+- **Targets:** GDN qkv/z/a/b/out, QSA q/k/v/o, router gate, shared expert
+  gate/up/down; coda 8 layers.
+- **Size:** ~50–70M parameters.
+- **Conditioning:** `(pass, remaining)` gates as in the QFN adapter.
+- **Vision/MTP:** the loop is text-only; keep the F16 vision tower and the MTP
+  sidecar untouched.
+
+## Runtime route (must be audited)
+
+1. **Strata** — extend the `qwen4exp` graph to the 40-layer/256-expert/PLE-20B
+   geometry. The QFN loop port (`qfn-loop`) is the reference; the public vLLM
+   plugin is QFN-specific and is not a drop-in for `qwen4_moe`.
+2. **HF proxy** — use the existing `qwen4exp_loop.py` for training only; not a
+   serving path.
+3. **llama.cpp** — only if Strata cannot carry the loop; larger port.
+
+Do not start with a runtime merge until the 35B body/PLE/MTP/vision pipeline is
+stable; the loop needs a known-good base.
+
+## Training data
+
+- Qwen4-35B self-distilled T=1 traces (native, not QFN traces).
+- Fresh verified reasoning/coding tasks; no hard-90/easy-30 eval leakage.
+- Start with 1–2k examples, seq 512–1,024; CE on response + optional top-K KL to
+  T=1; controls B0 (T=1), B1 (flat adapter), L2/L3.
+- The 3.8 QFN cache/adapters are not a data source.
+
+## Evaluation
+
+- Paired T=1 vs T=2 on the frozen subset-30 (or a fresh 35B set), same prompts,
+  seeds, caps.
+- LCB-40 / AIME-30 / GPQA-50 at 24k when available; vision and MTP separate.
+- Metrics: correctness (McNemar), tokens, wall, truncation, VRAM/RSS.
+- Positive signal → larger set; neutral/negative → record and stop.
+
+## Gates (proposed)
+
+| gate | criterion |
+|---|---|
+| L-G0 | T=1 identity on the base; loop modules load; no regression |
+| L-G1 | one local training step fits; loss falls; T=2 coherent |
+| L-G2 | paired T=2 beats T=1 on a 50-item hard set (95% CI > 0) or token efficiency with no correctness loss |
+| L-G3 | 300–600-step SFT beats the flat control; retention within noise |
+
+## Do not
+
+- Assume the QFN public adapter transfers.
+- Ternarise the vision tower.
+- Use PPL-only as the loop gate.
+- Start the loop before the 35B text/PLE/MTP/vision pipeline is stable.
+- Run any of this from the prep lane.
