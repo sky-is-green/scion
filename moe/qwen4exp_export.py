@@ -765,10 +765,11 @@ class Exporter:
             int(hp["shared_expert_intermediate_size"]))
         w.add_expert_gating_func(gguf.ExpertGatingFuncType.SOFTMAX)
         w.add_ssm_conv_kernel(int(hp["linear_conv_kernel_dim"]))
-        w.add_ssm_inner_size(6144)
-        w.add_ssm_state_size(128)
-        w.add_ssm_time_step_rank(48)
-        w.add_ssm_group_count(16)
+        w.add_ssm_inner_size(int(hp["linear_num_value_heads"])
+                             * int(hp.get("linear_value_head_dim", 128)))
+        w.add_ssm_state_size(int(hp.get("linear_key_head_dim", 128)))
+        w.add_ssm_time_step_rank(int(hp["linear_num_value_heads"]))
+        w.add_ssm_group_count(int(hp["linear_num_key_heads"]))
         w.add_full_attention_interval(int(hp.get("full_attention_interval", 4)))
         ratios = [0 if self.layer_types[i] != "full_attention"
                   else int(hp.get("indexer_compress_ratio", 4))
@@ -915,8 +916,8 @@ class Exporter:
               f"out {s['out_bytes'] / 1e9:.2f} GB on disk; "
               f"peak RSS {peak_gb:.1f} GB{rel}")
         per_layer = total / self.args.layers
-        proj = per_layer * 48
-        print(f"per-layer {per_layer:.1f}s -> 48-layer projection ~{proj / 60:.0f} min")
+        proj = per_layer * self.args.layers
+        print(f"per-layer {per_layer:.1f}s -> {self.args.layers}-layer total ~{proj / 60:.0f} min")
 
 
 def main():

@@ -1631,6 +1631,123 @@ def load_ple_rows(needed_ids: torch.Tensor, layer_idx: int, weight_map: dict,
     return ids_sorted[order], rows[order]
 
 
+
+# ------------------------------------------------------------- GGUF PLE ----
+# The official FP8 export is missing its PLE-table shards.  The Scion GGUF
+# carries the same table as Q4_0 (`per_layer_token_embd.weight`, 320,001,536 x
+# 160).  Only the rows the training windows hash to are read, so the 28.8 GB
+# table is never materialised.
+_GGUF_TABLE_CACHE: dict[str, tuple[int, dict]] = {}
+
+
+def _gguf_tensor_table(path: str | Path) -> tuple[int, dict]:
+    """Parse a GGUF header once; return (data_start, {name: info})."""
+    import struct
+    from pathlib import Path as _P
+
+    path = str(_P(path))
+    hit = _GGUF_TABLE_CACHE.get(path)
+    if hit is not None:
+        return hit
+    with open(path, "rb") as f:
+        if f.read(4) != b"GGUF":
+            raise ValueError(f"{path}: not a GGUF file")
+        version = struct.unpack("<I", f.read(4))[0]
+        if version != 3:
+            raise ValueError(f"{path}: GGUF version {version}, expected 3")
+        n_tensors = struct.unpack("<Q", f.read(8))[0]
+        n_kv = struct.unpack("<Q", f.read(8))[0]
+
+        def read_str() -> str:
+            n = struct.unpack("<Q", f.read(8))[0]
+            return f.read(n).decode("utf-8", "replace")
+
+        def skip_value(t: int) -> None:
+            sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1,
+                     10: 8, 11: 8, 12: 8}
+            if t in sizes:
+                f.seek(sizes[t], 1)
+            elif t == 8:
+                n = struct.unpack("<Q", f.read(8))[0]
+                f.seek(n, 1)
+            elif t == 9:
+                at = struct.unpack("<I", f.read(4))[0]
+                n = struct.unpack("<Q", f.read(8))[0]
+                for _ in range(n):
+                    skip_value(at)
+            else:
+                raise ValueError(f"{path}: unknown GGUF value type {t}")
+
+        alignment = 32
+        for _ in range(n_kv):
+            key = read_str()
+            vt = struct.unpack("<I", f.read(4))[0]
+            if key == "general.alignment":
+                if vt == 4:
+                    alignment = struct.unpack("<I", f.read(4))[0]
+                elif vt == 10:
+                    alignment = struct.unpack("<Q", f.read(8))[0]
+                else:
+                    raise ValueError(f"{path}: general.alignment has type {vt}")
+            else:
+                skip_value(vt)
+
+        tensors: dict[str, dict] = {}
+        for _ in range(n_tensors):
+            name = read_str()
+            nd = struct.unpack("<I", f.read(4))[0]
+            dims = struct.unpack("<" + "Q" * nd, f.read(8 * nd))
+            typ = struct.unpack("<I", f.read(4))[0]
+            off = struct.unpack("<Q", f.read(8))[0]
+            tensors[name] = {"dims": dims, "type": typ, "offset": off}
+        header_end = f.tell()
+        data_start = (header_end + alignment - 1) // alignment * alignment
+    _GGUF_TABLE_CACHE[path] = (data_start, tensors)
+    return data_start, tensors
+
+
+def _dequant_q4_0_row(raw: bytes, width: int) -> torch.Tensor:
+    """Standard GGML Q4_0 row: 18-byte blocks, fp16 scale, 32 signed nibbles."""
+    if width % 32:
+        raise ValueError(f"Q4_0 row width {width} is not a multiple of 32")
+    nblk = width // 32
+    if len(raw) != nblk * 18:
+        raise ValueError(f"Q4_0 row: {len(raw)} bytes for {width} values")
+    b = torch.frombuffer(bytearray(raw), dtype=torch.uint8).reshape(nblk, 18)
+    d = b[:, :2].contiguous().view(torch.float16).to(torch.float32)
+    qs = b[:, 2:]
+    lo = (qs & 0x0F).to(torch.float32) - 8.0
+    hi = (qs >> 4).to(torch.float32) - 8.0
+    vals = torch.stack([lo, hi], dim=-1).reshape(nblk, 32)
+    return (vals * d).reshape(width)
+
+
+def load_ple_rows_gguf(needed_ids: torch.Tensor, gguf_path: str | Path,
+                       layer_idx: int = 1, dtype=torch.bfloat16):
+    """Gather PLE rows for `needed_ids` from the Scion GGUF (Q4_0)."""
+    data_start, tensors = _gguf_tensor_table(gguf_path)
+    key = "per_layer_token_embd.weight"
+    info = tensors.get(key)
+    if info is None:
+        raise KeyError(f"{gguf_path}: {key} is missing")
+    if info["type"] != 2:
+        raise ValueError(f"{gguf_path}: {key} is GGML type {info['type']}, expected Q4_0 (2)")
+    dims = info["dims"]
+    if len(dims) != 2:
+        raise ValueError(f"{gguf_path}: {key} has dims {dims}")
+    width, n_rows = int(dims[0]), int(dims[1])
+    row_bytes = (width // 32) * 18
+    ids = torch.unique(needed_ids.long().cpu())
+    if ids.numel() and (int(ids.min()) < 0 or int(ids.max()) >= n_rows):
+        raise IndexError(f"{key}: ids [{int(ids.min())}, {int(ids.max())}] outside {n_rows} rows")
+    out = torch.empty((ids.numel(), width), dtype=torch.float32)
+    with open(gguf_path, "rb", buffering=0) as f:
+        for j, rid in enumerate(ids.tolist()):
+            f.seek(data_start + int(info["offset"]) + rid * row_bytes)
+            out[j] = _dequant_q4_0_row(f.read(row_bytes), width)
+    return ids, out.to(dtype)
+
+
 def quantize_rows(rows: torch.Tensor, bits: int, group: int = 32
                   ) -> tuple[torch.Tensor, float]:
     """Symmetric per-group re-quantisation of PLE rows (the precision A/B).
@@ -1781,10 +1898,14 @@ def _expert_state(layer_idx: int, num_experts: int, ff: int, hidden: int,
             f"layers.{layer_idx}.mlp.experts.down_proj": dn}
 
 
+PLE_GGUF = ""   # set from --ple-gguf; load_fp8_prefix falls back to it
+
+
 def load_fp8_prefix(n_layers: int, device: str = "cpu",
                     dtype: torch.dtype = torch.bfloat16,
                     model_dir: Path | None = None, shard_dir: Path | None = None,
                     ple: str = "rows", ple_ids: torch.Tensor | None = None,
+                    ple_gguf: str | Path | None = None,
                     verbose: bool = True):
     """Build an N-layer prefix from the official FP8 checkpoint shards.
 
@@ -1825,7 +1946,11 @@ def load_fp8_prefix(n_layers: int, device: str = "cpu",
     finally:
         torch.set_default_dtype(_prev)
 
-    missing_shards = [s for s in plan["shards"] if not (shard_dir / s).exists()]
+    ple_gguf = ple_gguf or PLE_GGUF or None
+    ple_shards = {plan["tensors"][k] for k in plan["tensors"]
+                  if "ngram_embedding.shard_" in k or k.endswith("ngram_embedding.weight_scale")}
+    missing_shards = [s for s in plan["shards"]
+                      if not (shard_dir / s).exists() and not (ple_gguf and s in ple_shards)]
     if missing_shards:
         raise SystemExit(
             f"{len(missing_shards)} shard(s) missing under {shard_dir}: "
@@ -1903,8 +2028,12 @@ def load_fp8_prefix(n_layers: int, device: str = "cpu",
             layer = model.layers[layer_idx]
             tab = layer.ple.ple_embedding.ngram_embedding
             tab.out_dtype = dtype
-            ids_sorted, rows = load_ple_rows(needed, layer_idx, weight_map,
-                                             open_shard, dtype=dtype)
+            gguf = ple_gguf or PLE_GGUF
+            if gguf:
+                ids_sorted, rows = load_ple_rows_gguf(needed, gguf, layer_idx=layer_idx, dtype=dtype)
+            else:
+                ids_sorted, rows = load_ple_rows(needed, layer_idx, weight_map,
+                                                 open_shard, dtype=dtype)
             tab.set_rows(ids_sorted, rows)
             if verbose:
                 print(f"PLE layer {layer_idx}: {tab.n_rows()} rows loaded "
@@ -3375,6 +3504,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="read the official fp8 shards (default); --no-fp8 uses a "
                          "converted bf16 mirror")
     ap.add_argument("--no-fp8", dest="fp8", action="store_false")
+    ap.add_argument("--ple-gguf", default="",
+                    help="Scion GGUF carrying per_layer_token_embd.weight when the "
+                         "FP8 PLE shards are missing")
     ap.add_argument("--ple", choices=["rows", "none"], default="rows",
                     help="PLE handling for the fp8 prefix loader: rows = gather "
                          "only the used rows (needed when a PLE layer is in range)")
@@ -3528,7 +3660,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main():
+    global PLE_GGUF
     args = build_parser().parse_args()
+    PLE_GGUF = args.ple_gguf or ""
     if args.stage == "smoke":
         stage_smoke(args)
     elif args.stage == "cache":
