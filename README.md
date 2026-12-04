@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="brand/scion-logo-dark.svg" alt="Scion — ternary MoE, corrections, loops" width="760">
+</p>
+
 # Scion
 
 Scion is a model-compression and training project for sparse MoE language
