@@ -510,6 +510,23 @@ winner on these 30 tasks.
   builds on Prism ML's engine work (fork and containers), the Qwen base
   weights, and community GGUF tooling.
 
+## Loop-adapter research
+
+**Research note, not part of this release.** A public 281 MB loop adapter was
+ported onto the Scion 0.2.10 Strata tree (`qfn-loop`). T=1 is bit-exact against
+the Q0 baseline; T=2 is coherent at 25–28 tok/s warm on the 2×7900 XT box.
+
+The paired subset-30 screen is **neutral**: T=1 15/30 vs T=2 16/30 (McNemar
+exact p=1.0), with T=2 using 1,517 fewer median completion tokens and no
+truncations vs 5, but 27.5 vs 58.6 tok/s mean decode. No Scion-trained loop
+adapter exists and no QFN training was run; the adapter is public and is not
+shipped here. The Q2 harness (65M gated-workspace adapter, compact loader,
+GGUF PLE row reader) is preserved in `moe/` for the Qwen4-35B project.
+
+Record: [`docs/QFN-LOOP.md`](QFN-LOOP.md) and
+[`results/qfn/`](../results/qfn/). Runtime:
+[`sky-is-green/Strata` branch `qfn-loop`](https://github.com/sky-is-green/Strata/tree/qfn-loop).
+
 ## Citation
 
 ```bibtex
