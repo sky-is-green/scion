@@ -1,3 +1,6 @@
+> **This is the Qwen 3.8 family package.** The repository-wide introduction is
+> [`../README.md`](../README.md).
+
 # Scion: ternary quantization with trained corrections
 
 Scion is the project behind the released
@@ -50,9 +53,9 @@ at 5-10k generated tokens. The plan and the lessons so far are in
 [176B drafter](v2/mtp-drafter-release/README.md) ·
 [decision head](decision-head/README.md).
 
-Negative results are kept in [`FAILURES.md`](FAILURES.md); runtime support
+Negative results are kept in [`FAILURES.md`](../docs/FAILURES.md); runtime support
 boundaries and what a backend report must carry are in
-[`docs/PLATFORM-SCOPE.md`](docs/PLATFORM-SCOPE.md).
+[`docs/PLATFORM-SCOPE.md`](../docs/PLATFORM-SCOPE.md).
 
 ## Runtime boundary
 
@@ -61,7 +64,7 @@ loader is the Prism `qwen4exp` llama.cpp fork; Strata is the second runtime.
 The 35B and 176B bodies run on the fork (branches below), the 35B drafter is an
 `-md` sidecar, and the 176B native MTP drafter is **Strata-only** — it is not
 loadable as a llama.cpp sidecar. Container types and the correction contract
-are in [`SCION_RUNTIME.md`](SCION_RUNTIME.md); core tests run without a Strata
+are in [`SCION_RUNTIME.md`](../docs/RUNTIME-CONTRACT.md); core tests run without a Strata
 checkout.
 
 ## Release: Scion-35B-A3B
@@ -152,7 +155,7 @@ this is not a llama.cpp `-md` sidecar, and the fork's `draft-mtp-sidecar` lane
 does not load it. Convert once and serve with `--mtp mtp/rt --spec 4`; the full
 command, provenance manifest and tensor hashes are on the
 [card](https://huggingface.co/SkyIsNotGreen/Scion-FlashNext-176B-A6B-mtp-drafter)
-and in [`v2/mtp-drafter-release/`](v2/mtp-drafter-release/).
+and in [`v2/mtp-drafter-release/`](v2/mtp-drafter-release).
 
 ## What the experiments established
 
@@ -275,11 +278,11 @@ volume. Port notes: `moe/PORT-QWEN35.md`; the architecture decision record:
 Split from
 [`sky-is-green/bonsai2-ternary-forensics`](https://github.com/sky-is-green/bonsai2-ternary-forensics)
 at `b01f7e2` (2026-09-27). This track's negative register is
-[`FAILURES.md`](FAILURES.md).
+[`FAILURES.md`](../docs/FAILURES.md).
 
 ## License and attribution
 
-Apache-2.0; see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Base models:
+Apache-2.0; see [`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE). Base models:
 **empero-ai** (Apache-2.0) and **Qwen / Alibaba Cloud** (Apache-2.0); container
 and kernels: **Prism ML**'s llama.cpp fork (MIT) with **TAARDIS** conventions
 (MIT); engine: **llama.cpp** (MIT). Not affiliated with, endorsed by, or

@@ -1,3 +1,6 @@
+> **This is the Qwen4-35B prep dossier.** The repository-wide introduction is
+> [`../README.md`](../README.md).
+
 # 4 Qwen — Qwen4-35B prep dossier
 
 **This folder is preparation only. It is not the Qwen4-35B project and does not

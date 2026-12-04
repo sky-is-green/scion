@@ -30,7 +30,7 @@ models have two, and the second one is not a capacity problem:
 sparse, and top-k selection is non-differentiable.  Neither property exists in
 the dense case.
 
-## 2. Measurements (all local; the harness is in [`moe/`](../moe/) and the result JSONs under [`moe/results/`](../moe/results/))
+## 2. Measurements (all local; the harness is in [`moe/`](../moe) and the result JSONs under [`moe/results/`](../moe/results))
 
 ### 2.1 Routing drift is real and compounds
 
@@ -378,8 +378,8 @@ The port plan for the real target lives with the harness:
 
 ## 5. Reproduce
 
-The harness is in [`../moe/`](../moe/) (see [`moe/README.md`](../moe/README.md)),
-with the result JSONs under [`../moe/results/`](../moe/results/):
+The harness is in [`../moe/`](../moe) (see [`moe/README.md`](../moe/README.md)),
+with the result JSONs under [`../moe/results/`](../moe/results):
 
 ```
 moe/

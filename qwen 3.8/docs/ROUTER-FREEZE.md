@@ -6,7 +6,7 @@ it is §6.  The 35B prefix/full-body transfer and the long-horizon task read are
 still open.  Companion documents:
 [`MOE-EXTENSION.md`](MOE-EXTENSION.md) (the MoE write-up),
 [`SCION-RECIPE.md`](SCION-RECIPE.md) (the deployable recipe), and
-[`../FAILURES.md`](../FAILURES.md) (D4: router-KD is a no-op).
+[`../FAILURES.md`](../../docs/FAILURES.md) (D4: router-KD is a no-op).
 
 ## 1. The hypothesis
 

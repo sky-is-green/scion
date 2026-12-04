@@ -1,6 +1,6 @@
 # Lessons for v2
 
-Status: planning reference, 2026-11-11. Sources: [FAILURES.md](../FAILURES.md),
+Status: planning reference, 2026-11-11. Sources: [FAILURES.md](../../docs/FAILURES.md),
 [docs/MOE-EXTENSION.md](../docs/MOE-EXTENSION.md),
 [docs/ROUTER-FREEZE.md](../docs/ROUTER-FREEZE.md),
 [docs/WEIGHT-PATCHING.md](../docs/WEIGHT-PATCHING.md), and the heldoutlab
@@ -121,7 +121,7 @@ hard-90 evaluation of the shipped 35B.
 
 ## 5. Related records
 
-- [../FAILURES.md](../FAILURES.md) - full entries with method, evidence and
+- [../FAILURES.md](../../docs/FAILURES.md) - full entries with method, evidence and
   cost to revisit.
 - [../docs/MOE-EXTENSION.md](../docs/MOE-EXTENSION.md) - routing drift,
   placement rule, AUTOGRID, sidecar formats.

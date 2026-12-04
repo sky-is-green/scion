@@ -25,7 +25,7 @@ tags:
 
 > **Container names.** The expert container is **`TQ1_0_g128`** (formerly `PTQ1_0`):
 > TQ1_0's base-3 packing at group size 128, GGUF type 143.  File names and type ids are unchanged;
-> `PTQ1_0` remains a valid alias.  See [`CONTAINER-NAMES.md`](CONTAINER-NAMES.md).
+> `PTQ1_0` remains a valid alias.  See [`CONTAINER-NAMES.md`](../../docs/CONTAINER-NAMES.md).
 
 <p align="center">
   <a href="https://github.com/sky-is-green/scion"><b>GitHub: Build-scripts and docs</b></a> &nbsp;|&nbsp;
@@ -48,7 +48,7 @@ file at 60.17 GB and the F16-body file at 65.80 GB.
 The name comes from grafting. A scion is the shoot grafted onto a rootstock, and
 here the trained corrections are grafted onto a 1.75 bpw ternary expert body.
 
-![Where the 57.62 GB goes and how it compares with the published builds](./figures/flashnext-at-a-glance.png)
+![Where the 57.62 GB goes and how it compares with the published builds](figures/flashnext-at-a-glance.png)
 
 *The default file is 57.62 GB: 26.42 GB of PTQ1_0 experts, 26.24 GB of Q4X160
 n-gram table, and 4.95 GB of body, corrections and headers. It is 3.2x smaller
@@ -71,7 +71,7 @@ the expert caches across both cards:
 - Protocol: four requests of one fixed prompt, run 1 warms and runs 2-4 report, `temperature=0`,
   timings from the engine's own record.  The embedded corrections are applied; the file is unmodified.
 
-![Measured generation performance on the local two-card box](./figures/flashnext-performance.png)
+![Measured generation performance on the local two-card box](figures/flashnext-performance.png)
 
 *Measured on the local two-card box: 80.5-80.8 tok/s generation, 12.4 ms/token,
 2.3-2.4 tokens per pipeline window. This is the 60.17 GB Q4_0-table file; the
@@ -181,7 +181,7 @@ The published artifact: `Scion-FlashNext-176B-A6B-Q6_K-Q4X160.gguf`,
 (experts untouched; the table stream in it is the prebuilt
 `work/tmp-export/q4x160-table.bin`, sha256 `915bae37…3015`).
 
-![PLE table container trade: Q4X160 vs Q3X32 vs Q4_0](./figures/flashnext-q4x160-trade.png)
+![PLE table container trade: Q4X160 vs Q3X32 vs Q4_0](figures/flashnext-q4x160-trade.png)
 
 *Q4X160 cuts the table from 28.8 GB to 26.24 GB and the file from 60.17 GB to
 57.62 GB, at +0.41% PPL, -0.0001 KLD, 0.00 HellaSwag and +0.25 Winogrande.
@@ -305,7 +305,7 @@ split of the mean: **support 0.5387 (92.9%)**, marginal 0.0270 (4.7%), tail
 teacher mass), so the support fit is what was trained; the tail is nearly
 inert by design.
 
-![48-layer KLD gate: step-3000 vs step-4000](./figures/flashnext-kld-gate.png)
+![48-layer KLD gate: step-3000 vs step-4000](figures/flashnext-kld-gate.png)
 
 *The released step-3000 has mean KLD 0.5800; the step-4000 extension is
 flat/worse at 0.5880 and is not shipped. 92.9% of the mean is the top-512
@@ -337,7 +337,7 @@ LiveCodeBench v6 81.14; task average 89.07, zero-shot average 78.00) is from
 their model card, uses a different suite, and was **not measured here** — it is
 context, not an A/B result.
 
-![Scion vs ISTA GSQ-RCO Q2_0 on the same 400 tasks](./figures/flashnext-quality-ab.png)
+![Scion vs ISTA GSQ-RCO Q2_0 on the same 400 tasks](figures/flashnext-quality-ab.png)
 
 *Same harness, same 400 tasks. Blue = Scion, grey = ISTA; whiskers are the
 published CIs (PPL ±0.032/±0.033, Winogrande ±2.09/±2.18; HellaSwag has no
@@ -402,7 +402,7 @@ long thinking budgets). The judge heads are unaffected (prompt embeddings, no
 generation), and the train-code think-harder drop (53.9%) is the same
 truncation effect at its worst.
 
-![664-task accuracy and truncation at the protocol caps](./figures/flashnext-664-truncation.png)
+![664-task accuracy and truncation at the protocol caps](figures/flashnext-664-truncation.png)
 
 *The headline is a floor, not a capability number. "Completed" means the record
 finished inside the fixed token cap; it is not the model choosing to answer. On
@@ -431,7 +431,7 @@ Both with 0 harness errors. The Q6_K body requantises only the body (experts,
 table and corrections are byte-identical to the F16-body file), and the two
 scores are within the suite's noise band.
 
-![Capability screen: Q6_K body vs F16 body](./figures/flashnext-capability.png)
+![Capability screen: Q6_K body vs F16 body](figures/flashnext-capability.png)
 
 *Q6_K scores 15/20 and F16 14/20; code and logic are 1/3 each in both. The
 Q6_K body requantises only the body; the experts, table and corrections are
@@ -524,8 +524,8 @@ winner on these 30 tasks.
 
 ## License and Attribution
 
-Apache-2.0 for this derivative; see [`LICENSE`](../LICENSE) and
-[`NOTICE`](../NOTICE). Base weights:
+Apache-2.0 for this derivative; see [`LICENSE`](../../LICENSE) and
+[`NOTICE`](../../NOTICE). Base weights:
 [Qwen / Alibaba Cloud](https://huggingface.co/Qwen/Qwen3.8-Flash-Next)
 (`license:other`; the FP8 release used as teacher:
 [`Qwen/Qwen3.8-Flash-Next-FP8`](https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8)).

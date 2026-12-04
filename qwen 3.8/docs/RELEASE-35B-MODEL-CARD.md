@@ -27,7 +27,7 @@ tags:
 > Q2_0's 2-bit codec at group size 128, GGUF type 142.  It is not standard g256 `TQ2_0`, and it is
 > not the same bitstream as `TQ2_T` even though that container also uses 34 bytes per 128 values.
 > File names and type ids are unchanged; `PQ2_0` remains a valid alias.
-> See [`CONTAINER-NAMES.md`](CONTAINER-NAMES.md).
+> See [`CONTAINER-NAMES.md`](../../docs/CONTAINER-NAMES.md).
 
 > **Snapshot note.** This is the model card as published on
 > [Hugging Face](https://huggingface.co/SkyIsNotGreen/Scion-35B-A3B), kept here
@@ -50,7 +50,7 @@ small trained corrections, with no full-precision masters and no full-model QAT.
 The name comes from grafting. A scion is the shoot grafted onto a rootstock, and
 here the trained corrections are grafted onto a 2.125 bpw ternary body.
 
-![Scion-35B-A3B at a glance: file size and key numbers](./figures/35b-at-a-glance.png)
+![Scion-35B-A3B at a glance: file size and key numbers](figures/35b-at-a-glance.png)
 
 *The release is 11.34 GB at 2.61 bpw: 6.3x smaller than the BF16 reference,
 1.9x smaller than Q4_K_M and 1.1x smaller than IQ2_M. The 118 tok/s is one RX
@@ -125,7 +125,7 @@ protocol as the row above:
   structured (59.5% -> 60.3%) and technical (94.0% -> 94.5%) rising too and no set giving way.  The rows
   above are within rounding of the updated head's.
 
-![MTP drafter speed by workload and acceptance by generation length](./figures/35b-drafter.png)
+![MTP drafter speed by workload and acceptance by generation length](figures/35b-drafter.png)
 
 *The Strata MTP drafter is +7-33% depending on the workload; acceptance is
 56-96%. The fixed 128-token prompt goes from 117.9-118.3 to 141.5-142.3 tok/s
@@ -370,7 +370,7 @@ through the Strata engine, the same head reads Strata's states at AUC 0.9996 aga
 was fit, and a refit in Strata's serving format is 1.0000, engine-vs-client parity 5.0e-7 over 378
 judge passes.
 
-![Decision head: judge AUC and wrong answers caught](./figures/35b-decision-head.png)
+![Decision head: judge AUC and wrong answers caught](figures/35b-decision-head.png)
 
 *The 66 KB head scores AUC 0.999 on the frozen judge bench against 0.903 for
 the prompted self-judge, and catches 23 of this model's 28 wrong answers at zero
@@ -517,7 +517,7 @@ against the pod (IQ2_M KLD local vs pod: 0.2%).
 Within +/-2% noise of Q4_K_M and BF16; tied with IQ2_M on HellaSwag and ahead of
 it on Winogrande at 1.2 GB less. Treat sub-1% differences as ties.
 
-![Task retention vs BF16 on HellaSwag and Winogrande](./figures/35b-task-retention.png)
+![Task retention vs BF16 on HellaSwag and Winogrande](figures/35b-task-retention.png)
 
 *Delta vs BF16 on the same 400 tasks. The shaded band is the ±2-point noise
 band; Scion is -2.25 on HellaSwag and +0.25 on Winogrande, Q4_K_M is
@@ -541,7 +541,7 @@ fork build (one RX 7900 XT, `llama-perplexity --multiple-choice`, same seed):
 The fresh PPL uses `--no-warmup` and `-np 8`, so its level sits ~1% below the
 grid's 8.3539; the model is unchanged.
 
-![Additional multiple-choice tasks: ARC, MMLU and TruthfulQA](./figures/35b-additional-tasks.png)
+![Additional multiple-choice tasks: ARC, MMLU and TruthfulQA](figures/35b-additional-tasks.png)
 
 *ARC-Easy 80.00, ARC-Challenge 57.19, MMLU 40.15 and TruthfulQA 32.56 on the
 same release and fork build; error bars are 1σ binomial. This is a capability
@@ -569,7 +569,7 @@ for code); single sample at `--temp 0.7 --top-p 0.95 --top-k 20`.
 - These are sampled-set numbers under the stated protocol, not official
   full-set leaderboard figures.  Uncertainties are 1σ binomial.
 
-![Reasoning and code: GSM8K, MATH and HumanEval](./figures/35b-reasoning-code.png)
+![Reasoning and code: GSM8K, MATH and HumanEval](figures/35b-reasoning-code.png)
 
 *GSM8K 88.7, MATH 60.0 and HumanEval 84.1 with thinking; no-thinking is
 86.3 / 50.5 / 79.3, and pass@3 no-thinking is 95.3 / 70.5 / 91.5. Sampled sets;
@@ -598,7 +598,7 @@ nearly inert, and the retrain ties this release on every task while PPL regresse
 
 ### Full Grid
 
-![Scion-35B-A3B against every community quant of the same model, plus BF16](./figures/retention-grid.png)
+![Scion-35B-A3B against every community quant of the same model, plus BF16](figures/retention-grid.png)
 
 All ten community quants plus BF16; up is better, left is smaller. Full table
 and method notes:
@@ -672,8 +672,8 @@ and method notes:
 
 ## License and Attribution
 
-Apache-2.0, inherited from the base model; see [`LICENSE`](../LICENSE) and
-[`NOTICE`](../NOTICE).
+Apache-2.0, inherited from the base model; see [`LICENSE`](../../LICENSE) and
+[`NOTICE`](../../NOTICE).
 Base weights: [empero-ai](https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill) and
 [Qwen / Alibaba Cloud](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) (Apache-2.0);
 BF16 conversion: [MrFuzzihead](https://huggingface.co/MrFuzzihead/Qwen3.8-35B-A3B-Distill-APEX-GGUF);

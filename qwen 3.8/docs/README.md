@@ -13,18 +13,18 @@
 | [TAIL-EXPERIMENT-PLAN.md](TAIL-EXPERIMENT-PLAN.md) | tail-conditioned KD: **resolved (negative)** — the prefix tail terms did not transfer to the full body |
 | [ROUTER-FREEZE.md](ROUTER-FREEZE.md) | fixed-router vs joint-router corrections: the MiMo-V2.6 §5.4 motivation, existing evidence, and the matched A/B |
 | [WEIGHT-PATCHING.md](WEIGHT-PATCHING.md) | weight patching / weight-space programming: what is real, the OLMoE layer/expert sensitivity map, and the Scion adaptation |
-| [PLATFORM-SCOPE.md](PLATFORM-SCOPE.md) | verified runtime paths and what a backend-specific report must carry |
+| [PLATFORM-SCOPE.md](../../docs/PLATFORM-SCOPE.md) | verified runtime paths and what a backend-specific report must carry |
 | [QUANT-METHODS-PLAN.md](QUANT-METHODS-PLAN.md) | CAT-Q / AYOT / SignRoundV2 / TernaryQuench adoption: CPU side landed, GPU queue |
-| [../FAILURES.md](../FAILURES.md) | negative register for this track (D1–D8) |
-| [launch/](launch/) | public launch copy: Reddit body, community notes, discussion replies (copy-paste blocks) |
-| [archive/](archive/) | superseded drafts kept for provenance |
+| [../FAILURES.md](../../docs/FAILURES.md) | negative register for this track (D1–D8) |
+| [launch/](launch) | public launch copy: Reddit body, community notes, discussion replies (copy-paste blocks) |
+| [archive/](archive) | superseded drafts kept for provenance |
 
 Harness and experiments:
 
 | path | what it is |
 |---|---|
 | [../moe/README.md](../moe/README.md) | the harness: proxies, trainers, port, rental runbook, results |
-| [../serving/](../serving/) | serving experiments: placement sweep + expert-cache negative result |
+| [../serving/](../serving) | serving experiments: placement sweep + expert-cache negative result |
 | [../retention-grid.png](../retention-grid.png) | the release figure (regenerate with `../moe/plot_bench.py`) |
 
 Companion docs that live in the forensics repo (they are sources of the TMLR

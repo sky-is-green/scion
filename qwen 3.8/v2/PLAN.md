@@ -97,7 +97,7 @@ recipe, the eval suite and raw results.
 
 ## 5a. Prior-art inputs (adopted 2026-11-11)
 
-Full analyses: [prior-art-analysis/](prior-art-analysis/). What changes:
+Full analyses: [prior-art-analysis/](prior-art-analysis). What changes:
 
 1. **Failure-driven correction data.** Train on rollouts from the frozen body,
    not only on teacher traces. Two variants: on-policy KD with Dynamic KL and

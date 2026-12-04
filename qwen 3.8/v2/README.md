@@ -27,7 +27,7 @@ long-horizon data. No full-body QAT.
 - [RUN-PLAN.md](RUN-PLAN.md) - the step-E draft: pod sizing from local
   measurements, commands, resume points, cost cap, stop rules
 - [BASELINES.md](BASELINES.md), [PTQ1_0.md](PTQ1_0.md), [PREFIX-SMOKE.md](PREFIX-SMOKE.md)
-- [../FAILURES.md](../FAILURES.md) - the full negative register (D1-D8)
+- [../FAILURES.md](../../docs/FAILURES.md) - the full negative register (D1-D8)
 - [../docs/MOE-EXTENSION.md](../docs/MOE-EXTENSION.md) - the method write-up
 - [../docs/ROUTER-FREEZE.md](../docs/ROUTER-FREEZE.md),
   [../docs/WEIGHT-PATCHING.md](../docs/WEIGHT-PATCHING.md) - the latest research

@@ -15,7 +15,7 @@ A Scion release is one GGUF file:
 | PLE / n-gram table | Q4_0 rows, 160 values / 90 B | none |
 | Tokenizer | in the pack / GGUF | in the pack / GGUF |
 
-The exact block layouts and aliases are in [`docs/CONTAINER-NAMES.md`](docs/CONTAINER-NAMES.md).
+The exact block layouts and aliases are in [`docs/CONTAINER-NAMES.md`](CONTAINER-NAMES.md).
 Numeric type IDs and block geometry are part of the artifact; a display rename never changes them.
 
 ## What an engine must implement
