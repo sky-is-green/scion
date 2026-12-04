@@ -1,0 +1,71 @@
+{
+ "version": "q1-paired-subset30-final-2026-12-04",
+ "pairs": 30,
+ "t1": {
+  "n": 30,
+  "correct": 15,
+  "accuracy": 50.0,
+  "by_family": {
+   "reasoning": {
+    "n": 10,
+    "correct": 6
+   },
+   "coding": {
+    "n": 10,
+    "correct": 1
+   },
+   "tools": {
+    "n": 10,
+    "correct": 8
+   }
+  },
+  "truncated": 5,
+  "median_wall_s": 374.6,
+  "mean_decode_tok_s": 58.57,
+  "temperature": 0.6,
+  "seed": 1001
+ },
+ "t2": {
+  "n": 30,
+  "correct": 16,
+  "accuracy": 53.33,
+  "by_family": {
+   "reasoning": {
+    "n": 10,
+    "correct": 5
+   },
+   "coding": {
+    "n": 10,
+    "correct": 3
+   },
+   "tools": {
+    "n": 10,
+    "correct": 8
+   }
+  },
+  "truncated": 0,
+  "median_wall_s": 409.0,
+  "mean_decode_tok_s": 27.51,
+  "temperature": 0.6,
+  "seed": 1001
+ },
+ "both": 12,
+ "t1_only": 3,
+ "t2_only": 4,
+ "neither": 11,
+ "mcnemar_exact_p": 1.0,
+ "tokens": {
+  "median_delta_t2_minus_t1": -1517.0,
+  "mean_delta": -5537.7
+ },
+ "wall": {
+  "median_delta_s": 113.4,
+  "mean_delta_s": 187.0
+ },
+ "truncated": {
+  "t1": 5,
+  "t2": 0
+ },
+ "verdict": "neutral: T2 +1 correct over T1, McNemar p=1.0; fewer tokens and no truncations, but slower per token",
+ "runtime_issue": "4 startup requests (R09,R21,R29,C09) hit a GPU page fault on first T2 start; R21 and R09 passed after a fresh server/warmup, R29/C09 were genuine answers after restart"
+}

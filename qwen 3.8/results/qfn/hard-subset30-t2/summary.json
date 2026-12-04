@@ -1,0 +1,25 @@
+{
+  "label": "qfn-eval-t2",
+  "n": 30,
+  "correct": 14,
+  "accuracy": 46.67,
+  "by_family": {
+    "reasoning": {
+      "n": 10,
+      "correct": 3
+    },
+    "coding": {
+      "n": 10,
+      "correct": 3
+    },
+    "tools": {
+      "n": 10,
+      "correct": 8
+    }
+  },
+  "truncated": 0,
+  "median_wall_s": 314.2,
+  "mean_decode_tok_s": 23.42,
+  "temperature": 0.6,
+  "seed": 1001
+}

@@ -1,0 +1,144 @@
+{
+ "gate": "Q-G1",
+ "status": "complete",
+ "date": "2026-12-04",
+ "runtime": {
+  "branch": "qfn-loop (local, commit 5c56f8156)",
+  "port": "public feat/looped-qwen4exp commits a264c208c/0ae912ba8/3c6d9b698 onto Scion 0.2.10",
+  "engine": "strata 0.1.56, rebuilt with system ROCm 10.2, run with bundled 7.2.4 libs",
+  "configs": [
+   "configs/qfn-q1-loop-t1base.json",
+   "configs/qfn-q1-loop-t2.json",
+   "configs/qfn-q1-eval-t1.json",
+   "configs/qfn-q1-eval-t2.json"
+  ]
+ },
+ "adapter": {
+  "repo": "alesha-pro/Looped-Qwen3.8-Flash-Next",
+  "file": "$WORK/models-p310/scion-loop/qfn-public-adapter/ckpt_final.safetensors",
+  "sha256": "021b46c882468bd623b81a887ebd3ed2dcbc4c3a00a53e1ebb3b7c1d21230602",
+  "bytes": 280990961,
+  "meta": "T=2..8 allowed, core [16,32), 210 hooks, gated_workspace"
+ },
+ "t1_control": {
+  "config": "configs/qfn-q1-eval-t1.json",
+  "short_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+  "prompt8k_sha256": "8f0841f85548a05ab30cf4fe63c849decfb8b778905bdbdffbb6b1b0e6397686",
+  "matches_q0": true,
+  "decode_tok_s_warm": [
+   21.4,
+   20.4,
+   42.9
+  ],
+  "display_vram_mib": 17265
+ },
+ "t2": {
+  "config": "configs/qfn-q1-eval-t2.json",
+  "short_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+  "prompt8k_sha256": "8f0841f85548a05ab30cf4fe63c849decfb8b778905bdbdffbb6b1b0e6397686",
+  "coherent": true,
+  "decode_tok_s_warm": [
+   25.1,
+   28.0,
+   27.6
+  ],
+  "decode_tok_s_cold": [
+   12.7,
+   13.1
+  ],
+  "display_vram_mib": 17949,
+  "cyclic_split": "cut inside core [16,32); each window visits the two stages 4 times in turn",
+  "engine_rss_mib_peak": 21117
+ },
+ "pilot": {
+  "id": "R09",
+  "family": "reasoning",
+  "arm": "T2",
+  "correct": true,
+  "completion_tokens": 16517,
+  "wall_s": 522.5,
+  "decode_tok_s": 31.6,
+  "truncated": false,
+  "note": "single-item endpoint/graders pilot, not part of the paired screen"
+ },
+ "next": "Q2 short SFT requires explicit approval; first measure one local step.",
+ "artifacts": {
+  "t1_smoke": "results/qfn/q1-smoke-t1base.json",
+  "t2_smoke": "results/qfn/q1-smoke-t2.json",
+  "pilot": "results/qfn/q1-pilot-r09.jsonl",
+  "adapter_meta": "configs/qfn-q1-loop-t2.json"
+ },
+ "gate_result": "neutral: T2 16/30 vs T1 15/30, McNemar p=1.0",
+ "paired": {
+  "version": "q1-paired-subset30-final-2026-12-04",
+  "pairs": 30,
+  "t1": {
+   "n": 30,
+   "correct": 15,
+   "accuracy": 50.0,
+   "by_family": {
+    "reasoning": {
+     "n": 10,
+     "correct": 6
+    },
+    "coding": {
+     "n": 10,
+     "correct": 1
+    },
+    "tools": {
+     "n": 10,
+     "correct": 8
+    }
+   },
+   "truncated": 5,
+   "median_wall_s": 374.6,
+   "mean_decode_tok_s": 58.57,
+   "temperature": 0.6,
+   "seed": 1001
+  },
+  "t2": {
+   "n": 30,
+   "correct": 16,
+   "accuracy": 53.33,
+   "by_family": {
+    "reasoning": {
+     "n": 10,
+     "correct": 5
+    },
+    "coding": {
+     "n": 10,
+     "correct": 3
+    },
+    "tools": {
+     "n": 10,
+     "correct": 8
+    }
+   },
+   "truncated": 0,
+   "median_wall_s": 409.0,
+   "mean_decode_tok_s": 27.51,
+   "temperature": 0.6,
+   "seed": 1001
+  },
+  "both": 12,
+  "t1_only": 3,
+  "t2_only": 4,
+  "neither": 11,
+  "mcnemar_exact_p": 1.0,
+  "tokens": {
+   "median_delta_t2_minus_t1": -1517.0,
+   "mean_delta": -5537.7
+  },
+  "wall": {
+   "median_delta_s": 113.4,
+   "mean_delta_s": 187.0
+  },
+  "truncated": {
+   "t1": 5,
+   "t2": 0
+  },
+  "verdict": "neutral: T2 +1 correct over T1, McNemar p=1.0; fewer tokens and no truncations, but slower per token",
+  "runtime_issue": "4 startup requests (R09,R21,R29,C09) hit a GPU page fault on first T2 start; R21 and R09 passed after a fresh server/warmup, R29/C09 were genuine answers after restart"
+ },
+ "runtime_issue": "first T2 requests on a fresh engine can hit a GPU page fault; a fresh server with a longer warmup recovers. R09/R21 needed reruns; R29/C09 produced genuine answers after the restart."
+}

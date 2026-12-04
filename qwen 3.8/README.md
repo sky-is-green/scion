@@ -136,6 +136,12 @@ Card and weights:
 snapshot at `docs/RELEASE-FLASHNEXT-176B-A6B-MODEL-CARD.md`. The body runs on
 the fork's `qwen4exp-proto` branch or Strata; stock llama.cpp cannot load it.
 
+**Loop-adapter research (closed).** A public 281 MB loop adapter was ported to
+Strata (`qfn-loop`) and screened on this body. T=1 is bit-exact; T=2 is
+coherent but **neutral** on the paired subset-30 (15/30 vs 16/30, McNemar
+p=1.0), with fewer tokens and no truncations. No Scion-trained adapter is
+shipped. Record: [`docs/QFN-LOOP.md`](docs/QFN-LOOP.md).
+
 ## Release: Scion-FlashNext-176B-A6B native MTP drafter
 
 Qwen's own MTP block is present in the BF16 checkpoint but is dropped by

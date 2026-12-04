@@ -1,0 +1,147 @@
+{
+ "model": "scion-flashnext-176b-a6b-q6k",
+ "started": "2026-12-04T03:00:50+0000",
+ "cases": [
+  {
+   "name": "short",
+   "request": {
+    "max_tokens": 32,
+    "temperature": 0,
+    "reasoning_budget_tokens": 4
+   },
+   "prompt_chars": 34,
+   "wall_s": 1.073,
+   "usage": {
+    "prompt_tokens": 60,
+    "completion_tokens": 24,
+    "total_tokens": 84,
+    "prompt_tokens_details": {
+     "cached_tokens": 55
+    }
+   },
+   "timings": {
+    "cache_n": 55,
+    "prompt_n": 5,
+    "prompt_ms": 681.8,
+    "prompt_per_token_ms": 136.36,
+    "prompt_per_second": 7.3,
+    "predicted_n": 24,
+    "predicted_ms": 381.7,
+    "predicted_per_token_ms": 38.17,
+    "predicted_per_second": 26.2,
+    "draft_n": 9,
+    "draft_n_accepted": 5
+   },
+   "finish_reason": "stop",
+   "content": "ready",
+   "reasoning_content": "The user wants me\n\nI have thought about this long enough; time to give my answer.\n",
+   "vram_before_mib": {
+    "card0": 17696,
+    "card1": 18399
+   },
+   "vram_after_mib": {
+    "card0": 17697,
+    "card1": 18422
+   },
+   "engine_rss_mib": 9812,
+   "output_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+   "cache_lines": [
+    "[strata] done: 24 tokens in 1 s (26.2 tok/s) (stop, cancel=False), expert cache 95.8% hit"
+   ]
+  },
+  {
+   "name": "gen128",
+   "request": {
+    "max_tokens": 128,
+    "temperature": 0,
+    "reasoning_budget_tokens": 16
+   },
+   "prompt_chars": 67,
+   "wall_s": 5.838,
+   "usage": {
+    "prompt_tokens": 67,
+    "completion_tokens": 95,
+    "total_tokens": 162,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 67,
+    "prompt_ms": 1972.3,
+    "prompt_per_token_ms": 29.437,
+    "prompt_per_second": 34.0,
+    "predicted_n": 95,
+    "predicted_ms": 3861.9,
+    "predicted_per_token_ms": 48.274,
+    "predicted_per_second": 20.7,
+    "draft_n": 58,
+    "draft_n_accepted": 41
+   },
+   "finish_reason": "stop",
+   "content": "**Haiku:**\n\nFalling leaves drift\nDown through the quiet air\nInto the waiting earth\n\n**Explanation:** This haiku captures the gentle, inevitable descent of autumn leaves as they settle into the soil, evoking both the beauty of seasonal change and the quiet cycle of nature’s renewal.",
+   "reasoning_content": "The user wants a haiku about autumn leaves, followed by a one-sentence\n\nI have thought about this long enough; time to give my answer.\n",
+   "vram_before_mib": {
+    "card0": 17697,
+    "card1": 18422
+   },
+   "vram_after_mib": {
+    "card0": 17697,
+    "card1": 18386
+   },
+   "engine_rss_mib": 8902,
+   "output_sha256": "264670a59d5f4171226c05891f61fb898b3e84ec929ae54105097d3a50abca39",
+   "cache_lines": [
+    "[strata] done: 95 tokens in 6 s (20.7 tok/s) (stop, cancel=False), expert cache 91.4% hit"
+   ]
+  },
+  {
+   "name": "prompt4k",
+   "request": {
+    "max_tokens": 64,
+    "temperature": 0,
+    "reasoning_budget_tokens": 8
+   },
+   "prompt_chars": 33029,
+   "wall_s": 26.584,
+   "usage": {
+    "prompt_tokens": 8396,
+    "completion_tokens": 33,
+    "total_tokens": 8429,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 8396,
+    "prompt_ms": 25914.9,
+    "prompt_per_token_ms": 3.087,
+    "prompt_per_second": 324.0,
+    "predicted_n": 33,
+    "predicted_ms": 657.9,
+    "predicted_per_token_ms": 43.86,
+    "predicted_per_second": 22.8,
+    "draft_n": 12,
+    "draft_n_accepted": 8
+   },
+   "finish_reason": "stop",
+   "content": "7431-QFN",
+   "reasoning_content": "The user wants me to reply with only\n\nI have thought about this long enough; time to give my answer.\n",
+   "vram_before_mib": {
+    "card0": 17697,
+    "card1": 18386
+   },
+   "vram_after_mib": {
+    "card0": 17698,
+    "card1": 18410
+   },
+   "engine_rss_mib": 12505,
+   "output_sha256": "8f0841f85548a05ab30cf4fe63c849decfb8b778905bdbdffbb6b1b0e6397686",
+   "cache_lines": [
+    "[strata] done: 33 tokens in 27 s (22.8 tok/s) (stop, cancel=False), expert cache 95.7% hit"
+   ]
+  }
+ ]
+}

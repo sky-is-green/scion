@@ -1,0 +1,197 @@
+{
+ "gate": "Q-G0",
+ "date": "2026-12-04",
+ "status": "pass",
+ "model": {
+  "name": "Scion-FlashNext-176B-A6B-Q6_K",
+  "gguf": "$WORK/models-p310/flashnext/Scion-FlashNext-176B-A6B-Q6_K.gguf",
+  "pack": "$WORK/models-p310/scion-strata/pack-q6k-ppl",
+  "embd": "$WORK/models-p310/scion-strata/scion-embd-bf16.gguf",
+  "expert_profile": "$WORK/strata/data/expert-profile.bin",
+  "mtp": "$WORK/strata-data/mtp/rt"
+ },
+ "runtime": {
+  "engine": "strata 0.1.56",
+  "build": "$WORK/strata/build-hip/strata",
+  "rocm": "bundled 7.2.4 ($WORK/rocm-7.2.4/opt/rocm)",
+  "system_rocm": "10.2 (hipStreamCreateWithFlags SIGSEGV with this binary; not used)",
+  "config": "configs/qfn-q0-strata.json"
+ },
+ "load_s": {
+  "observed_upper_bound": 20,
+  "poll_s": 5,
+  "note": "health 200 at first 5 s poll after launch"
+ },
+ "smoke": [
+  {
+   "name": "short",
+   "wall_s": 1.073,
+   "usage": {
+    "prompt_tokens": 60,
+    "completion_tokens": 24,
+    "total_tokens": 84,
+    "prompt_tokens_details": {
+     "cached_tokens": 55
+    }
+   },
+   "timings": {
+    "cache_n": 55,
+    "prompt_n": 5,
+    "prompt_ms": 681.8,
+    "prompt_per_token_ms": 136.36,
+    "prompt_per_second": 7.3,
+    "predicted_n": 24,
+    "predicted_ms": 381.7,
+    "predicted_per_token_ms": 38.17,
+    "predicted_per_second": 26.2,
+    "draft_n": 9,
+    "draft_n_accepted": 5
+   },
+   "finish_reason": "stop",
+   "output_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+   "content": "ready",
+   "vram_after_mib": {
+    "card0": 17697,
+    "card1": 18422
+   },
+   "engine_rss_mib": 9812,
+   "cache": [
+    "[strata] done: 24 tokens in 1 s (26.2 tok/s) (stop, cancel=False), expert cache 95.8% hit"
+   ]
+  },
+  {
+   "name": "gen128",
+   "wall_s": 5.838,
+   "usage": {
+    "prompt_tokens": 67,
+    "completion_tokens": 95,
+    "total_tokens": 162,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 67,
+    "prompt_ms": 1972.3,
+    "prompt_per_token_ms": 29.437,
+    "prompt_per_second": 34.0,
+    "predicted_n": 95,
+    "predicted_ms": 3861.9,
+    "predicted_per_token_ms": 48.274,
+    "predicted_per_second": 20.7,
+    "draft_n": 58,
+    "draft_n_accepted": 41
+   },
+   "finish_reason": "stop",
+   "output_sha256": "264670a59d5f4171226c05891f61fb898b3e84ec929ae54105097d3a50abca39",
+   "content": "**Haiku:**\n\nFalling leaves drift\nDown through the quiet air\nInto the waiting earth\n\n**Explanation:** This haiku captures the gentle, inevitable descent of autumn leaves as they settle into the soil, evoking both the beauty of seasonal change and the quiet cycle of nature’s renewal.",
+   "vram_after_mib": {
+    "card0": 17697,
+    "card1": 18386
+   },
+   "engine_rss_mib": 8902,
+   "cache": [
+    "[strata] done: 95 tokens in 6 s (20.7 tok/s) (stop, cancel=False), expert cache 91.4% hit"
+   ]
+  },
+  {
+   "name": "prompt4k",
+   "wall_s": 26.584,
+   "usage": {
+    "prompt_tokens": 8396,
+    "completion_tokens": 33,
+    "total_tokens": 8429,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 8396,
+    "prompt_ms": 25914.9,
+    "prompt_per_token_ms": 3.087,
+    "prompt_per_second": 324.0,
+    "predicted_n": 33,
+    "predicted_ms": 657.9,
+    "predicted_per_token_ms": 43.86,
+    "predicted_per_second": 22.8,
+    "draft_n": 12,
+    "draft_n_accepted": 8
+   },
+   "finish_reason": "stop",
+   "output_sha256": "8f0841f85548a05ab30cf4fe63c849decfb8b778905bdbdffbb6b1b0e6397686",
+   "content": "7431-QFN",
+   "vram_after_mib": {
+    "card0": 17698,
+    "card1": 18410
+   },
+   "engine_rss_mib": 12505,
+   "cache": [
+    "[strata] done: 33 tokens in 27 s (22.8 tok/s) (stop, cancel=False), expert cache 95.7% hit"
+   ]
+  }
+ ],
+ "determinism": {
+  "case": "short",
+  "first_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+  "repeat_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+  "identical": true
+ },
+ "vram_mib": {
+  "peak_display_sysfs_card1": 18422,
+  "peak_spare_sysfs_card0": 17698,
+  "amd_smi_after": {
+   "display_bdf03_hip0": 18363,
+   "spare_bdf07_hip1": 17698
+  },
+  "cap_policy_mib": 18432
+ },
+ "engine_rss_mib_peak": 12505,
+ "ple": {
+  "io": "direct",
+  "table_rows": 320001536,
+  "measured_rows_per_s": 8681,
+  "approx_MB_s": 36,
+  "note": "load-time probe; 8396-token prompt later read at 324 tok/s with a warm page cache and did not trip the watchdog"
+ },
+ "expert_cache": {
+  "slots": 8281,
+  "size_gib": 8.29,
+  "layer_split": "CUDA1 layers 24-47, 6795 slots; CUDA0 layers 0-23",
+  "hit_rates_pct": [
+   95.8,
+   91.4,
+   95.7,
+   97.7,
+   92.9,
+   88.5
+  ]
+ },
+ "speed": {
+  "decode_tok_s": [
+   26.2,
+   20.7,
+   22.8
+  ],
+  "prompt_tok_s_8_4k": 324.0
+ },
+ "notes": [
+  "MTP rt/ was missing draft_vocab.bin; copied from strata/data/draft_vocab.bin.",
+  "The saved strata-q6k-176b.json pointed at a deleted build path and system ROCm; lane config uses the bundled 7.2.4 libs.",
+  "Display card peak 18422 MiB is 10 MiB under the 18432 MiB guard cap; Q1 long-context runs need a cache/split headroom check."
+ ],
+ "artifacts": {
+  "smoke_raw": "results/qfn/q0-smoke.json",
+  "server_log": "logs/qfn-q0-server.log",
+  "engine_log": "logs/qfn-q0-engine.log"
+ },
+ "shutdown": {
+  "vram_mib": {
+   "card0": 43,
+   "card1": 1145
+  },
+  "server_processes": 0,
+  "confirmed_release": true
+ }
+}

@@ -1,0 +1,121 @@
+{
+ "arm": "t2",
+ "config": "configs/qfn-q1-loop-t2.json",
+ "started": "2026-12-04T03:19:52+0000",
+ "cases": [
+  {
+   "name": "short",
+   "wall_s": 3.14,
+   "usage": {
+    "prompt_tokens": 60,
+    "completion_tokens": 24,
+    "total_tokens": 84,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 60,
+    "prompt_ms": 2422.1,
+    "prompt_per_token_ms": 40.368,
+    "prompt_per_second": 24.8,
+    "predicted_n": 24,
+    "predicted_ms": 709.9,
+    "predicted_per_token_ms": 78.878,
+    "predicted_per_second": 12.7,
+    "draft_n": 9,
+    "draft_n_accepted": 4
+   },
+   "finish_reason": "stop",
+   "content": "ready",
+   "reasoning_content": "The user wants me\n\nI have thought about this long enough; time to give my answer.\n",
+   "vram_mib": {
+    "card0": 17801,
+    "card1": 18486
+   },
+   "engine_rss_mib": 16218,
+   "output_sha256": "c1d2aa381e049bcbd1ca0c3031a0743b7984907f93bd406d928c8f4bf7317a87",
+   "server_tail": [
+    "[strata] thinking budget reached (4 tokens): wrapping up the thinking",
+    "[strata] done: 24 tokens in 3 s (12.7 tok/s) (stop, cancel=False), expert cache 94.4% hit"
+   ]
+  },
+  {
+   "name": "gen128",
+   "wall_s": 8.758,
+   "usage": {
+    "prompt_tokens": 67,
+    "completion_tokens": 89,
+    "total_tokens": 156,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 67,
+    "prompt_ms": 3123.3,
+    "prompt_per_token_ms": 46.616,
+    "prompt_per_second": 21.5,
+    "predicted_n": 89,
+    "predicted_ms": 5632.4,
+    "predicted_per_token_ms": 76.114,
+    "predicted_per_second": 13.1,
+    "draft_n": 68,
+    "draft_n_accepted": 36
+   },
+   "finish_reason": "stop",
+   "content": "**Haiku:**\n\nGolden leaves drift down\nSoftly onto the cold earth\nWaiting for the snow\n\n**Explanation:** This haiku captures the quiet transition from autumn to winter, where fallen leaves gently settle on the ground as if patiently awaiting the first snowfall.",
+   "reasoning_content": "The user wants a haiku about autumn leaves, followed by a one-sentence\n\nI have thought about this long enough; time to give my answer.\n",
+   "vram_mib": {
+    "card0": 17802,
+    "card1": 18488
+   },
+   "engine_rss_mib": 17346,
+   "output_sha256": "a16493b670dd7527faddc53ade7ea0dfb1c7a6f22e8ab6d36895e87e1d46273c",
+   "server_tail": [
+    "[strata] thinking budget reached (16 tokens): wrapping up the thinking",
+    "[strata] done: 89 tokens in 9 s (13.1 tok/s) (stop, cancel=False), expert cache 94.2% hit"
+   ]
+  },
+  {
+   "name": "prompt8k",
+   "wall_s": 30.315,
+   "usage": {
+    "prompt_tokens": 8396,
+    "completion_tokens": 33,
+    "total_tokens": 8429,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "cache_n": 0,
+    "prompt_n": 8396,
+    "prompt_ms": 29627.7,
+    "prompt_per_token_ms": 3.529,
+    "prompt_per_second": 283.4,
+    "predicted_n": 33,
+    "predicted_ms": 679.1,
+    "predicted_per_token_ms": 37.728,
+    "predicted_per_second": 26.5,
+    "draft_n": 15,
+    "draft_n_accepted": 11
+   },
+   "finish_reason": "stop",
+   "content": "7431-QFN",
+   "reasoning_content": "The user wants me to reply with only\n\nI have thought about this long enough; time to give my answer.\n",
+   "vram_mib": {
+    "card0": 17818,
+    "card1": 18504
+   },
+   "engine_rss_mib": 21117,
+   "output_sha256": "8f0841f85548a05ab30cf4fe63c849decfb8b778905bdbdffbb6b1b0e6397686",
+   "server_tail": [
+    "[strata] thinking budget reached (8 tokens): wrapping up the thinking",
+    "[strata] done: 33 tokens in 30 s (26.5 tok/s) (stop, cancel=False), expert cache 96.5% hit"
+   ]
+  }
+ ]
+}
