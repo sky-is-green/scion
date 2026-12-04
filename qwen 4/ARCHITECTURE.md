@@ -17,7 +17,7 @@ Source: `Qwen/Qwen4-35B-A3B-FP8` (repo sha in `reference/`; config saved as
 | GDN | 16 key heads, **32 value heads**, key/value dim 128 |
 | QSA | 16 Q heads, 2 KV heads, head_dim 256 |
 | indexer | 4 heads, key dim 128, budget 2048, compress 4 |
-| PLE | layer **2** (HF index 1), 20B params, 10M n-gram base |
+| PLE | layer **2** (HF index 1), ~20.5B params = 16 heads × ~10M rows × 128 |
 | n-gram | size 3, 8 heads/ngram, `ple_embed_dim` 2048, 128 shards |
 | MTP | **1 layer**, 2B; hybrid full-attention |
 | vision | Qwen3-VL ViT, 333 tensors |
@@ -32,14 +32,14 @@ The tensor layout is the same family, but these numbers change:
 | field | Flash-Next (3.8) | Qwen4-35B | consequence |
 |---|---:|---:|---|
 | layers | 48 | **40** | export/quant loops, block index |
-| hidden | 2560 | **2048** | all dense shapes, embedding bridge |
+| hidden | 2560 | **2048** | all dense shapes, PLE row width |
 | experts | 512 | **256** | bank shape, router |
 | top-k | 10 | **8** | active compute |
 | moe ff | 640 | **512** | expert bank shape |
 | GDN inner | 6144 (48×128) | **4096 (32×128)** | `ssm.inner_size` |
 | time-step rank | 48 | **32** | `ssm.time_step_rank` |
 | hc low-rank | 320 | **256** | hyper-connection shapes |
-| PLE table | 320M × 160 | **10M-class × 128** | PLE export/Q4 sizing |
+| PLE table | 320M × 160 | **~160M × 128 (16 × ~10M)** | PLE export/Q4 sizing |
 | MTP | 1 layer | **1 layer** | same shape family |
 | vision | no | **Qwen3-VL** | separate mmproj |
 
@@ -84,5 +84,8 @@ This is commit `41b7c4f` in the `scion-test` history.
 - PLE layer is 1-based `[2]` in the config and index 1 in code.
 - The vision tower is Qwen3-VL, not a new ViT; `--mmproj` uses the existing
   `Qwen3VLVisionModel` base.
-- The MTP is a full QSA block, not the small 35B sidecar MLP; do not reuse
-  `mtp_sidecar_export.py` blindly.
+- The root tokenizer is `Qwen4Tokenizer` (tiktoken + `trust_remote_code`).
+  Stage `tokenizer-compat/` for the converter/exporter; a local five-sample
+  check produced identical IDs to the reference tokenizer.
+- The MTP is a full QSA block, not the small 35B sidecar MLP; use the converter
+  `--mtp` route, do not reuse `mtp_sidecar_export.py` blindly.

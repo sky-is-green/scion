@@ -13,6 +13,9 @@ Keep the Scion/QFN recipe:
 - MTP: separate 1-layer draft; quantise only after acceptance holds
 - vision tower: **F16 mmproj**, unternarised
 - PLE/MTP/vision are **not** dropped; the 35B requirement includes them
+- tokenizer: stage `tokenizer-compat/` for the GGUF; the root `Qwen4Tokenizer`
+  is tiktoken + `trust_remote_code` and is not loadable by the converter's
+  `AutoTokenizer` call
 
 ## 1. Pod setup
 
@@ -21,34 +24,91 @@ source "$WORK/scion/qwen 4/env.sh"
 SUITE="$WORK/scion/qwen 3.8"
 cd "$SUITE"
 
-# Python: the GPU env is the unsloth Python (torch 2.11 + ROCm 7.2)
+# Python: create a pod venv with torch for the pod GPU (CUDA on A6000/L40S,
+# ROCm on a 7900 XT pod). The local unsloth path is not portable.
 $SCION_GPU_PYTHON -c 'import torch, transformers; print(torch.__version__, transformers.__version__)'
 
 # gguf-py + converter/quantizer
 export PYTHONPATH="$QWEN4EXP_GGUF_PY:$PYTHONPATH"
 ```
 
+If the fork is not already on the pod, clone the tested branch and apply the
+Qwen4Moe registration patch:
+
+```bash
+git clone -b analysis/ppl-stream \
+  https://github.com/sky-is-green/scion-llama.cpp "$WORK/scion-llama.cpp"
+git -C "$WORK/scion-llama.cpp" apply \
+  "$WORK/scion/qwen 4/patches/qwen4moe-converter.patch" \
+  "$WORK/scion/qwen 4/patches/qwen4-40-layer-label.patch"
+```
+
+The patches are not on `analysis/ppl-stream`; they must be applied. Check them
+with `git apply --check` before building.
+
 Build the fork on the pod:
 
 ```bash
 cmake -S "$WORK/scion-llama.cpp" -B "$WORK/scion-llama.cpp/build-pod" \
   -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF
-cmake --build "$WORK/scion-llama.cpp/build-pod" -j"$(nproc)" --target llama-quantize
+cmake --build "$WORK/scion-llama.cpp/build-pod" -j"$(nproc)" \
+  --target llama-quantize llama-cli llama-server llama-mtmd-cli
 export BIN="$WORK/scion-llama.cpp/build-pod/bin/llama-quantize"
+export LLAMA="$WORK/scion-llama.cpp/build-pod/bin"
 ```
 
-Build Strata (and `strata-vision` if the target exists) on the pod; the 3.8
-build is `$WORK/strata/build-hip`.
+The checkpoint declares `transformers 5.26.0.dev0`; local 5.24/5.22 do not
+recognize `qwen4_moe`. The Scion exporter reads `config.json` directly and is
+fine; the PyTorch proxy/loop harness is not. Pin the model's version on the pod,
+or add a small `Qwen4MoeTextConfig` shim that maps `qwen4_moe_text` to
+`Qwen4ExpTextConfig`.
+
+Strata is not built for Qwen4. Its QFN kernels reject the 2048-wide body at
+load; a Qwen4 Strata port is a separate engine project.
 
 ## 2. Download the source on the pod only
 
+For a cheap early failure, fetch the smoke slice first. Shards
+`00011`, `00012`, `00031`, `00032`, `00033` (~9 GB) cover layer 0, the
+embedding, the head, MTP and vision.
+
 ```bash
 export Q4SRC="$WORK/models-qwen4/qwen4-35b-fp8"
+hf download Qwen/Qwen4-35B-A3B-FP8 --local-dir "$Q4SRC" \
+  --include "*.json" "tokenizer-compat/*" \
+            "model-00011-of-00033.safetensors" \
+            "model-00012-of-00033.safetensors" \
+            "model-00031-of-00033.safetensors" \
+            "model-00032-of-00033.safetensors" \
+            "model-00033-of-00033.safetensors"
+```
+
+After the slice passes, fetch the remaining shards:
+
+```bash
 hf download Qwen/Qwen4-35B-A3B-FP8 --local-dir "$Q4SRC"
 ```
 
-Expected: 60.2 GB, 33 shards, config/tokenizer/preprocessor files. Do **not**
-download this locally.
+Expected total: 60.2 GB, 33 shards. Do **not** download this locally.
+
+Stage the compat tokenizer, keeping the reference config:
+
+```bash
+cp "$Q4SRC/tokenizer_config.json" "$Q4SRC/tokenizer_config.reference.json"
+cp "$Q4SRC/tokenizer-compat/tokenizer.json"        "$Q4SRC/tokenizer.json"
+cp "$Q4SRC/tokenizer-compat/tokenizer_config.json" "$Q4SRC/tokenizer_config.json"
+cp "$Q4SRC/tokenizer-compat/vocab.json"            "$Q4SRC/vocab.json"
+cp "$Q4SRC/tokenizer-compat/merges.txt"             "$Q4SRC/merges.txt"
+```
+
+`tokenizer-compat/tokenizer.json` is LFS-backed; `hf download` fetches the real
+13 MB file. A local check on 2026-12-04 found the compat BPE and the reference
+`Qwen4Tokenizer` produce identical IDs on plain text, code, special tokens, the
+image token and a chat-template prompt. Re-check on the pod with the official
+processor before scoring.
+
+The PLE test needs layer 1 plus shards `00001`–`00010` (~18 GB more). Add
+them only after the tokenizer/converter/MTP/vision smoke passes.
 
 ## 3. Ternary text body + PLE
 
@@ -61,6 +121,9 @@ $SCION_GPU_PYTHON moe/qwen4exp_export.py \
   --ple q4_0 \
   --out "$WORK/models-qwen4/qwen4-35b-f16.gguf"
 ```
+
+The exporter reads `config.json` directly and does not use `AutoConfig` or the
+PyTorch model class. It must see the staged compat tokenizer.
 
 - The exporter streams one layer at a time; it needs ~? RAM and the 60 GB
   source; output ~25 GB.
@@ -81,35 +144,37 @@ $SCION_GPU_PYTHON "$WORK/scion-llama.cpp/convert_hf_to_gguf.py" \
   (patch `qwen 4/patches/qwen4moe-converter.patch`, applied to the shared
   `scion-llama.cpp` `analysis/ppl-stream` checkout).
 - The tower is Qwen3-VL; keep F16. Do not ternarise.
-- Test with `strata-vision` / `llama-mtmd-cli` on a real image before the body
-  sweep.
+- Test with `llama-mtmd-cli` on a real image before the body sweep. Strata
+  vision is deferred with the rest of the Strata port.
 
 ## 5. MTP (1 layer, 2B)
 
-The MTP is a full QSA block, not the small 35B sidecar MLP. Two candidate
-routes; validate on the pod:
+The MTP is a full QSA block, not the small 35B sidecar MLP. The converter route
+is resolved in code: `conversion/qwen4exp.py` has `supports_mtp_export = True`
+and `_MTP_EXTRA` mappings for `mtp.fc_embedding`, `mtp.fc_hidden` and
+`mtp.hyper_connection_mixer`; the Qwen4Moe patch aliases the architecture. Do
+not extend `qwen4exp_export.py` for the first run.
 
-1. **Converter `--mtp`**: export a target GGUF carrying the MTP block, then
-   extract/pack it. The converter supports `--mtp`/`--no-mtp`; a full-file run
-   is disk-heavy because it includes the PLE table.
-2. **Extend `qwen4exp_export.py`**: add the `mtp.*` tensors as an extra block
-   using the converter’s `_MTP_EXTRA` mapping. This is the cleaner long-term
-   path and avoids a 40 GB PLE intermediate.
-
-Then pack for Strata:
+The Scion text export (`qwen4-35b-f16.gguf`) is the target; it carries the trunk
+and PLE, no MTP block. Export only the draft:
 
 ```bash
-# inspect the Strata MTP tools for the exact invocation
-ls "$WORK/strata/tools" | grep -E 'mtp|draft'
-# mtp_pack.py / mtp_rt.py produce dense.bin, experts.bin, draft_vocab.bin
+$SCION_GPU_PYTHON "$WORK/scion-llama.cpp/convert_hf_to_gguf.py" "$Q4SRC" \
+  --outtype f16 --mtp \
+  --outfile "$WORK/models-qwen4/qwen4-35b-mtp-f16.gguf"
 ```
 
-`draft_vocab.bin` is a tokenizer subset; confirm the Qwen4 tokenizer works (same
-248,320 vocab family) before reusing the 3.8 file.
+The MTP-only file carries no PLE table. Test `-md` with `llama-server`; if the
+fork's MTP path is incomplete, record it. The fallback is to extend the Scion
+exporter with an in-file MTP block, not to ship a non-ternary converter target.
 
-**Gate:** a raw and a quantised MTP both load, draft, and keep acceptance
-within a few points of the F16 MTP. If MTP cannot be exported, record it as a
-blocker; do not silently ship without it.
+llama.cpp carries the draft tokenizer in the GGUF, so the 3.8 `draft_vocab.bin`
+question does not apply. If Strata is ported later, build a fresh Qwen4 subset;
+do not reuse the 3.8 file.
+
+**Gate:** the draft loads, drafts, and keeps acceptance within a few points of
+the source MTP. If MTP cannot be exported, record it as a blocker; do not
+silently ship without it.
 
 ## 6. Body sweep
 
@@ -144,43 +209,54 @@ Expected rough sizes (measure, do not trust):
 The big shrink levers are **experts ternary** (already), **PLE Q4→Q2** (~5 GB),
 then body Q8→Q4 (~1 GB). Sweep PLE precision separately from the body.
 
-## 7. Strata pack and serve
+## 7. Serve with Scion llama.cpp
 
 ```bash
-$SCION_GPU_PYTHON "$WORK/strata/tools/iq_pack.py" \
-  --gguf "$WORK/models-qwen4/qwen4-35b-Q6_K.gguf" \
-  --out "$WORK/models-qwen4/pack-qwen4-Q6_K" \
-  --chat-template "$Q4SRC/chat_template.jinja"
+$LLAMA/llama-server \
+  -m "$WORK/models-qwen4/qwen4-35b-Q6_K.gguf" \
+  -md "$WORK/models-qwen4/qwen4-35b-mtp-f16.gguf" \
+  --mmproj "$WORK/models-qwen4/mmproj-qwen4-35b-f16.gguf" \
+  -ngl 99 -c 32768 -fa on --host 0.0.0.0 --port 8080
 ```
 
-Serve config: start from the 3.8 `configs/qfn-q0-strata.json`, change:
+Start with the 3.8 serving flags. The Qwen4 target with ternary experts, Q6_K
+body, Q4_0 PLE, MTP and vision is roughly 25 GB, so a 48 GB card has room for
+32k context. If the PLE table does not fit, use
+`-ot per_layer_token_embd.weight=CPU` (the 3.8 path) instead of shrinking it.
 
-- `--pack` → the Qwen4 pack
-- `--native`/`--ple-gguf` → the Qwen4 GGUF
-- `--embd-gguf` → **new** Qwen4 embedding bridge (hidden 2048); the 3.8 bridge
-  is 2560-wide and will not fit. Generate one from `embed_tokens.weight` if the
-  engine needs it.
-- `--mtp` → the Qwen4 `rt/` pack
-- `vision` → the F16 mmproj
-- `--max-context` → use 32k/64k for local tests; 1M is native but memory-heavy.
+Check `llama-server --help` on the pod: the Qwen4 MTP may use the in-file block
+instead of `-md`. Validate text, image and MTP separately before any score.
 
-Then verify text, image, and MTP separately before any score.
+### Strata (deferred)
+
+Do not pack Qwen4 for Strata yet. Static audit, not a measured run: the engine
+compiles QFN geometry and `compiled_geometry_mismatch` refuses 2048 hidden,
+40 layers, 32 GDN V-heads, 4096 inner, 16 Q heads, 512 expert FF and 256 HC
+low-rank. Its PLE reader also hardcodes 160-wide rows. A Qwen4 port is a
+separate engine project; only revisit it if the loop shows signal and needs a
+Strata serving path.
 
 ## 8. Validation order
 
-1. Text-only short prompt + 4k prompt; finite logits, sane output.
-2. Vision: one image + question; confirm the encoder path.
-3. MTP: draft acceptance and identical greedy output vs no-MTP.
-4. Long context: 32k, then 64k; watch VRAM/RSS.
-5. Quality sweep: PPL/KLD, hard-90/subset-30, LCB/AIME/GPQA, vision tasks.
-6. Only then pick the body/PLE/MTP quant Pareto point.
+1. Tokenizer parity: compat BPE vs the reference Qwen4 tokenizer on a frozen
+   prompt set; IDs must match before any score.
+2. One-layer slice: converter + llama.cpp load + finite logits; MTP and vision
+   load independently.
+3. Text-only short prompt + 4k prompt; finite logits, sane output.
+4. Vision: one image + question; confirm the encoder path.
+5. MTP: draft acceptance and identical greedy output vs no-MTP.
+6. Long context: 32k, then 64k; watch VRAM/RSS.
+7. Quality sweep: PPL/KLD, hard-90/subset-30, LCB/AIME/GPQA, vision tasks.
+8. Only then pick the body/PLE/MTP quant Pareto point.
 
 ## 9. Known open items
 
-- MTP export route (converter `--mtp` vs extending the Scion exporter).
-- Embedding bridge for hidden 2048.
-- Whether `iq_pack.py` needs `--compat-bf16` for the Qwen4 body.
+- Tokenizer parity on the pod with the official processor, beyond the local
+  five-sample check.
+- `qwen4-40-layer-label.patch` (display-only) and the one-layer slice.
+- `llama-server -md` path for the MTP-only draft; fallback is the in-file block.
 - `repack_body_kquant.sh` alias `PTQ1_0` vs `TQ1_0_G128`.
-- PLE Q2 quality threshold.
-- Strata `qwen4exp` runtime support for 40 layers/256 experts/PLE 20B; audit
-  before promising serving.
+- PLE Q2 quality threshold; pre-register it against PLE Q4_0.
+- Baseline for the quality tolerance: FP8 source in a reference runtime, not a
+  Scion variant.
+- Strata Qwen4 port (separate engine project, not a body gate).

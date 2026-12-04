@@ -1,6 +1,6 @@
 {
  "repo": "Qwen/Qwen4-35B-A3B-FP8",
- "sha": null,
+ "sha": "4d35041fcd017a5608bd83bb65388757919d029c",
  "tensor_count": 64361,
  "shards": 33,
  "layer_ids": [

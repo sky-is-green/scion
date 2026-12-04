@@ -22,7 +22,9 @@ The QFN work gives us the math, the PyTorch modules and the runtime lessons; the
   - PPL alone is not the gate; use paired long-CoT pass@1 + token efficiency;
   - the first T2 request on a fresh engine can page-fault; warm/retry;
   - 120B experts at 2-bit still cost ~1 h to encode and are uncomfortable on
-    2×20 GB + 30 GB.
+    2×20 GB + 30 GB;
+  - the Strata `qfn-loop` port is QFN-specific. It is not a Qwen4 runtime; the
+    engine compiles QFN geometry and needs a separate port.
 
 ## Why Qwen4-35B is a better loop target
 
@@ -54,17 +56,21 @@ SSD/CPU, which makes a short SFT realistic.
 - **Vision/MTP:** the loop is text-only; keep the F16 vision tower and the MTP
   sidecar untouched.
 
-## Runtime route (must be audited)
+## Runtime route (decided after signal)
 
-1. **Strata** — extend the `qwen4exp` graph to the 40-layer/256-expert/PLE-20B
-   geometry. The QFN loop port (`qfn-loop`) is the reference; the public vLLM
-   plugin is QFN-specific and is not a drop-in for `qwen4_moe`.
-2. **HF proxy** — use the existing `qwen4exp_loop.py` for training only; not a
-   serving path.
-3. **llama.cpp** — only if Strata cannot carry the loop; larger port.
+1. **PyTorch proxy first** — train and evaluate with `qwen4exp_loop.py`; this is
+   the only route that does not depend on a serving port. It needs the Qwen4
+   config shim or `transformers 5.26.0.dev0`.
+2. **llama.cpp** — the likely serving path because the base model is
+   llama.cpp-first. The Scion fork has no Qwen4 loop adapter yet; the public
+   `feat/looped-qwen4exp` work is the reference. A serving port is a post-SFT
+   decision, not a prep task.
+3. **Strata** — not a Qwen4 runtime today. Its kernels compile QFN geometry and
+   reject the 2048-wide body at load. The QFN `qfn-loop` branch is a reference
+   for a later port, not a drop-in.
 
-Do not start with a runtime merge until the 35B body/PLE/MTP/vision pipeline is
-stable; the loop needs a known-good base.
+Do not start a runtime merge until the 35B body/PLE/MTP/vision pipeline is
+stable and the PyTorch loop shows signal; the loop needs a known-good base.
 
 ## Training data
 
@@ -96,5 +102,7 @@ stable; the loop needs a known-good base.
 - Assume the QFN public adapter transfers.
 - Ternarise the vision tower.
 - Use PPL-only as the loop gate.
+- Assume Strata runs Qwen4; it needs a separate geometry port.
+- Start a serving port before the PyTorch loop shows signal.
 - Start the loop before the 35B text/PLE/MTP/vision pipeline is stable.
 - Run any of this from the prep lane.

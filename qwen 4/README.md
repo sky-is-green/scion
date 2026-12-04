@@ -12,7 +12,7 @@ without rediscovering the architecture or the Scion pipeline.
 
 1. `HANDOFF.md` — one page: what is ready, what is blocked, what to do first.
 2. `ARCHITECTURE.md` — Qwen4-35B-A3B geometry and tensor layout.
-3. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, pack, serve.
+3. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, serve.
 4. `POD.md` — pod spec, cost, stages and approval gates.
 5. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
 6. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
@@ -26,8 +26,19 @@ without rediscovering the architecture or the Scion pipeline.
   inner 4096, state 128, time-step rank 32, group 16.
 - `scion-llama.cpp` registers `Qwen4MoeForConditionalGeneration` for text,
   `--mtp` and `--mmproj`.
-- The repository structure is on `scion-test` at `395dbe3`: root
-  `qwen 3.8/` + `qwen 4/`. The temporary branches/tag were deleted.
+- **Runtime decision: llama.cpp-first.** The Scion fork's `qwen4exp.cpp` reads
+  geometry from the GGUF; apply `patches/qwen4-40-layer-label.patch` (display
+  label only) and test on a slice.
+- **Strata is not a Qwen4 runtime.** Static audit: its kernels compile QFN
+  geometry and the loader rejects 2048 hidden / 40 layers at load; its PLE
+  reader is 160-wide. A port is a separate engine project, not a body gate.
+- **MTP route resolved:** converter `--mtp` draft; the Scion text export is the
+  target. The `_MTP_EXTRA` mapping covers the Qwen4 MTP tensors.
+- **Tokenizer:** `tokenizer-compat/` is a standard BPE; a local five-sample
+  check produced identical IDs to the reference `Qwen4Tokenizer`. Stage it
+  before export/conversion.
+- The repository structure is on `scion-test`; root `qwen 3.8/` + `qwen 4/`.
+  The temporary branches/tag were deleted.
 - The Qwen4Moe converter patch is preserved at
   `qwen 4/patches/qwen4moe-converter.patch`; it applies to the shared
   `scion-llama.cpp` `analysis/ppl-stream` checkout.
@@ -40,4 +51,7 @@ without rediscovering the architecture or the Scion pipeline.
 - Do not download the 60 GB checkpoint into this checkout.
 - Do not ternarise the vision tower; keep the mmproj F16.
 - Do not run a 300-step loop SFT from this folder; that is the future project.
+- Do not make Strata a Q4 serving gate; its Qwen4 port is a separate project.
 - MTP and vision are first-class requirements, not optional extras.
+- Stage `tokenizer-compat/` before conversion; the root tokenizer is
+  tiktoken + `trust_remote_code` and will not autoload in the converter.

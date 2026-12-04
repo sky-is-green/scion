@@ -1,0 +1,10 @@
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -169,6 +169,7 @@
+ 
+     switch (hparams.n_layer()) {
+         case 48: type = LLM_TYPE_A3B; break;
++        case 40: type = LLM_TYPE_A3B; break;
+         default: type = LLM_TYPE_UNKNOWN;
+     }
+ }

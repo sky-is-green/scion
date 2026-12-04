@@ -27,44 +27,57 @@ not pick it for the first full sweep unless budget forces it.
 
 ## Cost
 
-Roughly **$0.8–1.2/h** for a 48 GB class GPU. The export + conversion + sweep +
-validation is **20–40 h**, so **$16–48**. A CPU export + short GPU eval split can
-be cheaper but adds a second environment. Budget approval is required before
-renting; the current lane has no pod budget.
+Roughly **$0.8–1.2/h** for a 48 GB class GPU. The slice, export, conversion,
+sweep and validation is **20–40 h**, so **$16–48**. A CPU export + short GPU
+eval split can be cheaper but adds a second environment. Budget approval is
+required before renting; the current lane has no pod budget.
 
 ## Stages
 
-0. **Setup** — build `scion-llama.cpp` (`llama-quantize`), `strata` /
-   `strata-vision`; Python env with torch + transformers + gguf-py.
-1. **Download** — `hf download Qwen/Qwen4-35B-A3B-FP8` to
+0. **Setup** — create a pod venv with torch for the pod GPU (CUDA on
+   A6000/L40S, ROCm on a 7900 XT pod); do not use the local unsloth ROCm path.
+   Clone `scion-llama.cpp` `analysis/ppl-stream`, apply
+   `qwen4moe-converter.patch` and `qwen4-40-layer-label.patch`, build
+   `llama-quantize`, `llama-cli`, `llama-server`, `llama-mtmd-cli`; pin
+   `transformers 5.26.0.dev0` for the PyTorch proxy/loop harness, or add the
+   config shim; stage the compat tokenizer at the model root.
+1. **Slice** — download shards `00011`, `00012`, `00031`, `00032`, `00033`
+   (~9 GB) plus config/index/tokenizer. Use the fork's `slice-model` skill to
+   build a one-layer index, then convert the text slice, MTP draft and mmproj;
+   load them in llama.cpp. This is the cheap gate before the remaining 51 GB.
+2. **Download** — `hf download Qwen/Qwen4-35B-A3B-FP8` to
    `$WORK/models-qwen4/qwen4-35b-fp8` (60.2 GB).
-2. **Ternary text + PLE** — `qwen4exp_export.py --layers 40 --experts ptq1_0
+3. **Ternary text + PLE** — `qwen4exp_export.py --layers 40 --experts ptq1_0
    --body f16 --ple q4_0`.
-3. **Vision** — `convert_hf_to_gguf.py --mmproj --outtype f16`.
-4. **MTP** — export/pack the 1-layer MTP; verify acceptance.
-5. **Body sweep** — Q8_0, Q6_K, Q5_K_M, Q4_K_M; bit-copy experts/PLE/MTP.
-6. **Pack** — `iq_pack.py` per candidate; start with Q6_K.
-7. **Validate** — text, image, MTP, 32k/64k context.
-8. **Score** — PPL/KLD, hard-90/subset-30, LCB/AIME/GPQA, vision; pick Pareto.
-9. **Tear down** — stop the pod, copy only the chosen artifacts back.
+4. **Vision** — `convert_hf_to_gguf.py --mmproj --outtype f16`.
+5. **MTP** — converter `--mtp` draft + `--no-mtp` target; verify acceptance
+   with `llama-server -md` (fallback: in-file MTP).
+6. **Body sweep** — Q8_0, Q6_K, Q5_K_M, Q4_K_M; bit-copy experts/PLE/MTP.
+7. **Serve** — Scion llama.cpp text+vision+MTP; 32k then 64k.
+8. **Validate** — tokenizer parity, text, image, MTP, 32k/64k context.
+9. **Score** — PPL/KLD, hard-90/subset-30, LCB/AIME/GPQA, vision; pick Pareto.
+10. **Tear down** — stop the pod, copy only the chosen artifacts back.
+
+Strata is not in this sequence. Its QFN kernels need a separate Qwen4 port; do
+not schedule it before the body is stable.
 
 ## Approval gates
 
 - Rent the pod (cost, provider, SSH/API key).
-- Download 60.2 GB (source/size).
+- Download the source (size; the slice is part of the same approval).
 - Run the full export/quant sweep.
 - Train corrections or a loop adapter (separate approval).
+- Start a Strata Qwen4 port (separate engine decision).
 
 ## Artifacts to keep
 
 Keep on the pod volume until the sweep is decided:
 
-- `qwen4-35b-f16.gguf` (source for repacks)
+- `qwen4-35b-f16.gguf` (Scion ternary export; source for repacks)
 - `qwen4-35b-Q8_0/Q6_K/Q5_K_M/Q4_K_M.gguf`
+- `qwen4-35b-mtp-f16.gguf` (draft) + acceptance log
 - `mmproj-qwen4-35b-f16.gguf`
-- `mtp/` pack + acceptance log
-- `pack-qwen4-*` and serve logs
-- eval JSON/JSONL + manifest with hashes
+- serve logs and eval JSON/JSONL + manifest with hashes
 
 Copy back only the chosen body/PLE/MTP/vision set plus the eval record; the
 60 GB source and intermediates can be discarded after hashes are recorded.
