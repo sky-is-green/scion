@@ -102,13 +102,21 @@ the Qwen4 PLE layer for Qwen4.
 Do not start a runtime merge until the 35B body/PLE/MTP/vision pipeline is
 stable and the PyTorch loop shows signal; the loop needs a known-good base.
 
-## Training data
+## Training data plan (draft, no runs)
 
-- Qwen4-35B self-distilled T=1 traces (native, not QFN traces).
-- Fresh verified reasoning/coding tasks; no hard-90/easy-30 eval leakage.
-- Start with 1–2k examples, seq 512–1,024; CE on response + optional top-K KL to
-  T=1; controls B0 (T=1), B1 (flat adapter), L2/L3.
-- The 3.8 QFN cache/adapters are not a data source.
+- **Prompts:** 2–4k fresh reasoning/coding/tool tasks. Exclude the hard eval set,
+  LCB/AIME/GPQA and any QFN prompt/cache. Deduplicate and record a manifest with
+  ids and hashes.
+- **Traces:** generate T=1 with the frozen Qwen4 candidate (not a QFN trace) at
+  temperature 0.6–1.0, 32k cap; keep 1–2k traces that a symbolic checker or unit
+  test marks correct. Length-bin to 512 and 1,024 tokens.
+- **Objective:** CE on response tokens; optional top-K KL to the T=1
+  distribution at temperature 2.0, weight 0.1–0.3. No PPL-only objective.
+- **Steps:** 300–600, batch 1–2, gradient accumulation 8; measure one step
+  before fixing the schedule.
+- **Controls:** B0 T=1, B1 flat adapter with the same parameter count, L2/L3.
+- **Hygiene:** no eval leakage; the 3.8 QFN cache/adapters are not a data
+  source.
 
 ## Evaluation
 

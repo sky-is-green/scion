@@ -13,3 +13,4 @@
 | 2026-12-04 | Q4-08 | local meta geometry check of the saved Qwen4 config | 55.01B text+PLE params, 20.48B PLE, 40 layers, 256 experts, hidden 2048; matches the dossier | no weights | keep the pod fill-in open |
 | 2026-12-04 | Q4-09 | local tokenizer parity: 100 prompts, compat BPE vs reference `Qwen4Tokenizer` | 0 mismatches, including special/image tokens and a chat-template prompt | official processor on the pod still to check | use the compat tokenizer for conversion |
 | 2026-12-04 | Q4-10 | local converter mapping test: Qwen4 MTP + vision names | MTP maps to `nextn_*`, vision to `visual.*`; text/MTP dropped from mmproj; 4 local tests pass | real conversion still on the slice | add test command to README |
+| 2026-12-04 | Q4-11 | loop data plan: 2–4k fresh prompts, 1–2k verified T=1 traces, 300–600 steps, controls B0/B1/L2/L3 | plan draft; no data generated | no training | review with the 35B project |

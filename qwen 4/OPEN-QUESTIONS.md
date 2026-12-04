@@ -54,8 +54,9 @@ by the 2026-12-04 runtime decision; they still need a pod check.
 14. Loop core band: L8–24 vs L12–28 vs L16–32; T=2 vs T=3. The current
     proposal is L12–28 (proportional to QFN [16,32)) and T=2 first.
 15. No public Qwen4-35B loop adapter is known; plan for training, not drop-in.
-16. Training data: Qwen4 self-distilled T=1 traces + fresh verified tasks; how
-    many, and at what seq/step budget?
+16. Training data: the loop scope proposes 2–4k fresh prompts, 1–2k verified
+    Qwen4 T=1 traces, 300–600 steps, seq 512/1024; confirm the data source and
+    filter.
 17. One-step fit: compact experts ~7 GB, dense ~5.6 GB, PLE Q4 ~11.5 GB; does
     it fit the local 2×20 GB + 30 GB, and what is the step time?
 18. Loop runtime: train/evaluate in PyTorch first. Decide llama.cpp vs a Strata
