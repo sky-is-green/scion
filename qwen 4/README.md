@@ -55,6 +55,8 @@ without rediscovering the architecture or the Scion pipeline.
 `tests/test_qwen4_loop_tiny.py` is a CPU/random-weight test. It builds a
 4-layer synthetic Qwen4 model, attaches the preserved loop adapter, and checks
 the T=1 identity, T=2 forward/backward and adapter-only gradients.
+`tests/test_converter_mappings.py` checks the Qwen4 MTP and vision tensor name
+maps; it skips when the sibling `scion-llama.cpp` checkout is absent.
 
 ```bash
 PYTHONPATH="$WORK/vendor/py" "$SCION_GPU_PYTHON" -m pytest -q \

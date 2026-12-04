@@ -75,7 +75,7 @@ embedding, the head, MTP and vision.
 ```bash
 export Q4SRC="$WORK/models-qwen4/qwen4-35b-fp8"
 hf download Qwen/Qwen4-35B-A3B-FP8 --local-dir "$Q4SRC" \
-  --include "*.json" "tokenizer-compat/*" \
+  --include "*.json" "*.py" "tiktoken.model" "tokenizer-compat/*" \
             "model-00011-of-00033.safetensors" \
             "model-00012-of-00033.safetensors" \
             "model-00031-of-00033.safetensors" \

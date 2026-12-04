@@ -26,6 +26,8 @@ execution started.**
   `qwen 4/tests/test_qwen4_loop_tiny.py` (T=1 bit-exact, T=2
   forward/backward, adapter-only grads, config fallback). CPU/random weights,
   not a quality result.
+- Local converter mapping test passes:
+  `qwen 4/tests/test_converter_mappings.py` (MTP and vision names).
 - Shared `moe/qwen4exp_proxy.py` has a Qwen4 config fallback; the QFN
   `AutoConfig` path is unchanged.
 - `repack_body_kquant.sh` uses `TQ1_0_G128`; `PTQ1_0` was only the legacy
