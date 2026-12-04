@@ -70,14 +70,15 @@ time_rank  = linear_num_value_heads                           # 32
 group      = linear_num_key_heads                             # 16
 ```
 
-This is commit `b4b4617` on branch `qwen4-35b-scion`.
+This is commit `41b7c4f` in the `scion-test` history.
 
 ## Conversion gotchas
 
 - The HF architecture string is `Qwen4MoeForConditionalGeneration`, not
   `Qwen4ExpForConditionalGeneration`; the converter registration was added in
-  `scion-llama.cpp` commit `994cfb650`. Without it `--mtp`/`--mmproj` refuse the
-  model.
+  the patch at `qwen 4/patches/qwen4moe-converter.patch` (applies to
+  `scion-llama.cpp` `analysis/ppl-stream`). Without it `--mtp`/`--mmproj` refuse
+  the model.
 - `Qwen4Moe` text keys still use `model.language_model.`; the existing
   `qwen4exp` converter mapping applies.
 - PLE layer is 1-based `[2]` in the config and index 1 in code.

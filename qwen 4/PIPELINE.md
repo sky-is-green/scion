@@ -78,7 +78,8 @@ $SCION_GPU_PYTHON "$WORK/scion-llama.cpp/convert_hf_to_gguf.py" \
 ```
 
 - `Qwen4MoeForConditionalGeneration` is now registered for the vision class
-  (`scion-llama.cpp` commit `994cfb650`).
+  (patch `qwen 4/patches/qwen4moe-converter.patch`, applied to the shared
+  `scion-llama.cpp` `analysis/ppl-stream` checkout).
 - The tower is Qwen3-VL; keep F16. Do not ternarise.
 - Test with `strata-vision` / `llama-mtmd-cli` on a real image before the body
   sweep.

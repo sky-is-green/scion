@@ -23,9 +23,12 @@ without rediscovering the architecture or the Scion pipeline.
   inner 4096, state 128, time-step rank 32, group 16.
 - `scion-llama.cpp` registers `Qwen4MoeForConditionalGeneration` for text,
   `--mtp` and `--mmproj`.
-- `scion` and `scion-llama.cpp` branches `qwen4-35b-scion` pushed to GitHub:
-  - `scion` `b4b4617`
-  - `scion-llama.cpp` `994cfb650`
+- The repository structure is on `scion-test` at `395dbe3`: root
+  `qwen 3.8/` + `qwen 4/`. The temporary branches/tag were deleted.
+- The Qwen4Moe converter patch is preserved at
+  `qwen 4/patches/qwen4moe-converter.patch`; it applies to the shared
+  `scion-llama.cpp` `analysis/ppl-stream` checkout.
+- `main` was not rebased.
 - Reference config, model card and tensor index are under `reference/`.
 - No pod, no training, no export run.
 

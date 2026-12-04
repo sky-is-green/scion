@@ -22,9 +22,10 @@ the 35B pipeline from this folder unless the lane is explicitly reopened.
   `ssm.inner=4096`, `state=128`, `time_rank=32`, `group=16`.
 - `scion-llama.cpp` registers `Qwen4MoeForConditionalGeneration` for text,
   `--mtp` and `--mmproj`.
-- Branches pushed:
-  - `scion`: `qwen4-35b-scion` / `3.8-qwen` at `b4b4617`, tag `3.8-qwen-final`.
-  - `scion-llama.cpp`: `qwen4-35b-scion` at `994cfb650`.
+- Structure on `scion-test` at `395dbe3`: root `qwen 3.8/` + `qwen 4/`.
+  Temporary branches/tag deleted; `main` untouched.
+- Qwen4Moe converter patch at `qwen 4/patches/qwen4moe-converter.patch`;
+  applies to `scion-llama.cpp` `analysis/ppl-stream`.
 - Pipeline/pod/loop-scope docs drafted from the QFN work.
 
 ## What is not ready
@@ -61,8 +62,8 @@ the 35B pipeline from this folder unless the lane is explicitly reopened.
 
 ```
 $WORK/scion/qwen 4/                 # this dossier
-$WORK/scion/qwen 3.8/               # reference suite (repo root, branch 3.8-qwen)
-$WORK/scion-llama.cpp/             # shared converter/quantizer (qwen4-35b-scion)
+$WORK/scion/qwen 3.8/               # reference suite (inside the scion repo root)
+$WORK/scion-llama.cpp/             # shared converter/quantizer (analysis/ppl-stream + patch)
 $WORK/strata/                      # shared serving engine (qfn-loop)
 $WORK/models-qwen4/                # future pod-side source/outputs
 $WORK/scion/qwen 3.8/lane/          # closed 3.8/QFN lane + results

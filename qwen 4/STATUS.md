@@ -12,10 +12,10 @@ Phase: **prep dossier complete. No Qwen4-35B execution started.**
 - Scion exporter geometry fixed for Qwen4-35B (inner 4096, state 128,
   time rank 32, group 16).
 - `Qwen4MoeForConditionalGeneration` registered for text/MTP/mmproj.
-- Pushed:
-  - `scion` `qwen4-35b-scion` and `3.8-qwen` at `b4b4617`,
-    tag `3.8-qwen-final`.
-  - `scion-llama.cpp` `qwen4-35b-scion` at `994cfb650`.
+- Structure pushed to `scion-test` at `395dbe3`: root `qwen 3.8/` + `qwen 4/`.
+- Temporary branches/tag deleted. `main` untouched.
+- Qwen4Moe converter patch preserved at `qwen 4/patches/qwen4moe-converter.patch`;
+  applies to `scion-llama.cpp` `analysis/ppl-stream`.
 
 ## Not started / blocked
 
