@@ -25,6 +25,10 @@ Source: `Qwen/Qwen4-35B-A3B-FP8` (repo sha in `reference/`; config saved as
 | active params | ~3B |
 | on-disk FP8 | 60.2 GB (35B text + 20B PLE + 2B MTP + vision) |
 
+Local geometry check (2026-12-04): the saved config builds a meta
+`Qwen4ExpTextModel` at **55.01B** text+PLE parameters, of which **20.48B** is
+the PLE table; 40 layers, 256 experts, hidden 2048. No weights were downloaded.
+
 ## Why it is not just “a smaller Flash-Next”
 
 The tensor layout is the same family, but these numbers change:
@@ -84,8 +88,12 @@ This is commit `41b7c4f` in the `scion-test` history.
 - PLE layer is 1-based `[2]` in the config and index 1 in code.
 - The vision tower is Qwen3-VL, not a new ViT; `--mmproj` uses the existing
   `Qwen3VLVisionModel` base.
+- The gguf-py `TensorNameMap(QWEN4EXP, 40)` maps the Qwen4 `model.layers.*`
+  names to `blk.*` for GDN/QSA/PLE; expert tensors merge and the PLE shards use
+  the exporter's special path. A local name-map check passed; the pod slice
+  tests the real files.
 - The root tokenizer is `Qwen4Tokenizer` (tiktoken + `trust_remote_code`).
-  Stage `tokenizer-compat/` for the converter/exporter; a local five-sample
+  Stage `tokenizer-compat/` for the converter/exporter; a local 100-prompt
   check produced identical IDs to the reference tokenizer.
 - The MTP is a full QSA block, not the small 35B sidecar MLP; use the converter
   `--mtp` route, do not reuse `mtp_sidecar_export.py` blindly.

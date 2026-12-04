@@ -11,11 +11,14 @@ pod and the execution. This is the spec it should start from.
   expert params); the GPU is needed for MTP/vision validation and serving.
 - A pod keeps the 60 GB source off the local drives.
 
-## Recommended pod
+## Resource requirements (provider TBD)
+
+The 35B project fills in the provider, GPU model, rate and budget cap. The table
+below is the technical envelope, not a booking.
 
 | resource | minimum | comfortable |
 |---|---|---|
-| GPU | 24 GB (PLE/vision offload) | **48 GB** (A6000/L40S/6000 Ada) |
+| GPU | 24 GB (PLE/vision offload) | **48 GB** |
 | host RAM | 64 GB | **96–128 GB** |
 | disk | 150 GB | **250 GB** |
 | CPU | 16 vCPU | 32 vCPU |
@@ -23,14 +26,27 @@ pod and the execution. This is the spec it should start from.
 
 A 48 GB GPU + 64 GB RAM + 200 GB disk is the first target. A 24 GB card can
 validate text if PLE and vision are offloaded, but it is slower and tighter; do
-not pick it for the first full sweep unless budget forces it.
+not pick it for the first full sweep unless the budget forces it.
 
-## Cost
+### Fill-in fields
 
-Roughly **$0.8–1.2/h** for a 48 GB class GPU. The slice, export, conversion,
-sweep and validation is **20–40 h**, so **$16–48**. A CPU export + short GPU
-eval split can be cheaper but adds a second environment. Budget approval is
-required before renting; the current lane has no pod budget.
+| field | value |
+|---|---|
+| provider | TBD |
+| GPU / VRAM | TBD |
+| region | TBD |
+| rate | TBD |
+| max hours | TBD |
+| budget cap | TBD |
+| SSH/API key owner | TBD |
+
+## Budget (fill in)
+
+Provider and rate are open. The workload is roughly **20–40 h**; at a
+$0.8–1.2/h placeholder that is **$16–48**, but this is an estimate, not an
+approval. A CPU export + short GPU eval split can be cheaper but adds a second
+environment. Budget approval is required before renting; the current lane has
+no pod budget.
 
 ## Stages
 
@@ -39,8 +55,9 @@ required before renting; the current lane has no pod budget.
    Clone `scion-llama.cpp` `analysis/ppl-stream`, apply
    `qwen4moe-converter.patch` and `qwen4-40-layer-label.patch`, build
    `llama-quantize`, `llama-cli`, `llama-server`, `llama-mtmd-cli`; pin
-   `transformers 5.26.0.dev0` for the PyTorch proxy/loop harness, or add the
-   config shim; stage the compat tokenizer at the model root.
+   `transformers 5.26.0.dev0` for native `AutoModel` (the shared
+   proxy/compact path has a config fallback); stage the compat tokenizer at the
+   model root.
 1. **Slice** — download shards `00011`, `00012`, `00031`, `00032`, `00033`
    (~9 GB) plus config/index/tokenizer. Use the fork's `slice-model` skill to
    build a one-layer index, then convert the text slice, MTP draft and mmproj;
@@ -50,12 +67,13 @@ required before renting; the current lane has no pod budget.
 3. **Ternary text + PLE** — `qwen4exp_export.py --layers 40 --experts ptq1_0
    --body f16 --ple q4_0`.
 4. **Vision** — `convert_hf_to_gguf.py --mmproj --outtype f16`.
-5. **MTP** — converter `--mtp` draft + `--no-mtp` target; verify acceptance
-   with `llama-server -md` (fallback: in-file MTP).
+5. **MTP** — converter `--mtp` draft; the Scion text export is the target.
+   Verify acceptance with `llama-server -md` (fallback: in-file MTP).
 6. **Body sweep** — Q8_0, Q6_K, Q5_K_M, Q4_K_M; bit-copy experts/PLE/MTP.
 7. **Serve** — Scion llama.cpp text+vision+MTP; 32k then 64k.
 8. **Validate** — tokenizer parity, text, image, MTP, 32k/64k context.
-9. **Score** — PPL/KLD, hard-90/subset-30, LCB/AIME/GPQA, vision; pick Pareto.
+9. **Score** — per `EVAL-PROTOCOL.md` (text, PPL/KLD, vision, MTP); pick the
+   Pareto point.
 10. **Tear down** — stop the pod, copy only the chosen artifacts back.
 
 Strata is not in this sequence. Its QFN kernels need a separate Qwen4 port; do

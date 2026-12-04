@@ -7,17 +7,29 @@ execution started.**
 ## Ready
 
 - `README.md`, `HANDOFF.md`, `ARCHITECTURE.md`, `PIPELINE.md`, `POD.md`,
-  `LOOP-ADAPTER-SCOPE.md`, `OPEN-QUESTIONS.md`, `PLAN.md`.
+  `LOOP-ADAPTER-SCOPE.md`, `EVAL-PROTOCOL.md`, `OPEN-QUESTIONS.md`, `PLAN.md`.
 - `reference/qwen4-35b-fp8-config.json`, `reference/QWEN4-MODEL-CARD.md`,
   `reference/model.safetensors.index.json`, `reference/tensor-inventory.json`.
 - Scion exporter geometry fixed for Qwen4-35B (inner 4096, state 128,
   time rank 32, group 16).
 - `Qwen4MoeForConditionalGeneration` registered for text/MTP/mmproj.
-- MTP route resolved: converter `--mtp` draft + `--no-mtp` target.
-- Tokenizer: local compat-vs-reference check passed on five samples; stage
+- MTP route resolved: converter `--mtp` draft; the Scion text export is the
+  target.
+- Tokenizer: local compat-vs-reference check passed on 100 prompts; stage
   `tokenizer-compat/` before export/conversion.
 - Slice gate defined: shards `00011`, `00012`, `00031`, `00032`, `00033`
   (~9 GB) for layer 0, embed, head, MTP and vision.
+- Local geometry check: the saved config builds a meta `Qwen4ExpTextModel` at
+  55.01B text+PLE parameters (20.48B PLE), 40 layers, 256 experts, hidden 2048.
+  No weights downloaded.
+- Local loop wiring test passes:
+  `qwen 4/tests/test_qwen4_loop_tiny.py` (T=1 bit-exact, T=2
+  forward/backward, adapter-only grads, config fallback). CPU/random weights,
+  not a quality result.
+- Shared `moe/qwen4exp_proxy.py` has a Qwen4 config fallback; the QFN
+  `AutoConfig` path is unchanged.
+- `repack_body_kquant.sh` uses `TQ1_0_G128`; `PTQ1_0` was only the legacy
+  gguf-py enum name.
 - Structure pushed to `scion-test`; `main` untouched.
 - Qwen4Moe converter patch preserved at `qwen 4/patches/qwen4moe-converter.patch`;
   applies to `scion-llama.cpp` `analysis/ppl-stream`.
@@ -39,7 +51,7 @@ execution started.**
 - No pod, no 60.2 GB download, no export, no quant sweep, no serving.
 - Tokenizer parity on the pod with the official processor.
 - `case 40` label and one-layer slice; `llama-server -md` for the MTP draft.
-- `repack_body_kquant.sh` alias; PLE Q2 threshold.
+- PLE Q2 threshold; verify the repacked expert type on the slice.
 - Strata Qwen4 port (separate project).
 - Loop core band/T/data and runtime route are a scope proposal only.
 

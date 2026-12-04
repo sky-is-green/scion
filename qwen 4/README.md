@@ -15,8 +15,9 @@ without rediscovering the architecture or the Scion pipeline.
 3. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, serve.
 4. `POD.md` — pod spec, cost, stages and approval gates.
 5. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
-6. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
-7. `PLAN.md` — prep phases and the proposed 35B plan (draft, not authorized).
+6. `EVAL-PROTOCOL.md` — baselines, sets, sampling, tolerance and release gates.
+7. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
+8. `PLAN.md` — prep phases and the proposed 35B plan (draft, not authorized).
 
 ## Current state (2026-12-04)
 
@@ -34,9 +35,12 @@ without rediscovering the architecture or the Scion pipeline.
   reader is 160-wide. A port is a separate engine project, not a body gate.
 - **MTP route resolved:** converter `--mtp` draft; the Scion text export is the
   target. The `_MTP_EXTRA` mapping covers the Qwen4 MTP tensors.
-- **Tokenizer:** `tokenizer-compat/` is a standard BPE; a local five-sample
+- **Tokenizer:** `tokenizer-compat/` is a standard BPE; a local 100-prompt
   check produced identical IDs to the reference `Qwen4Tokenizer`. Stage it
   before export/conversion.
+- **Local loop wiring test passes:** `tests/test_qwen4_loop_tiny.py` builds a
+  4-layer synthetic Qwen4 model and checks T=1 identity, T=2
+  forward/backward and adapter-only gradients. CPU/random weights only.
 - The repository structure is on `scion-test`; root `qwen 3.8/` + `qwen 4/`.
   The temporary branches/tag were deleted.
 - The Qwen4Moe converter patch is preserved at
@@ -45,6 +49,22 @@ without rediscovering the architecture or the Scion pipeline.
 - `main` was not rebased.
 - Reference config, model card and tensor index are under `reference/`.
 - No pod, no training, no export run.
+
+## Local checks
+
+`tests/test_qwen4_loop_tiny.py` is a CPU/random-weight test. It builds a
+4-layer synthetic Qwen4 model, attaches the preserved loop adapter, and checks
+the T=1 identity, T=2 forward/backward and adapter-only gradients.
+
+```bash
+PYTHONPATH="$WORK/vendor/py" "$SCION_GPU_PYTHON" -m pytest -q \
+  "qwen 4/tests/test_qwen4_loop_tiny.py"
+```
+
+The tokenizer parity check was run locally against the reference
+`Qwen4Tokenizer`; the reference tokenizer files are not stored in this repo.
+`tests/tokenizer_parity.py` repeats it against the two tokenizer directories.
+Re-run it on the pod with the official processor before scoring.
 
 ## Boundaries
 
@@ -55,3 +75,5 @@ without rediscovering the architecture or the Scion pipeline.
 - MTP and vision are first-class requirements, not optional extras.
 - Stage `tokenizer-compat/` before conversion; the root tokenizer is
   tiktoken + `trust_remote_code` and will not autoload in the converter.
+- The shared `moe/qwen4exp_proxy.py` has a backward-compatible Qwen4 config
+  fallback; QFN `AutoConfig` still takes the original path.

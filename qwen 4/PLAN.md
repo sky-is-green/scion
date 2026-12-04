@@ -31,14 +31,15 @@ decide the serving route only if the loop shows signal.
 | P2 | Pod spec, cost, stages, approval gates | prep lane | **done (draft)** |
 | P3 | Loop-adapter scope based on QFN | prep lane | **draft** |
 | P4 | Open questions + handoff | prep lane | **done** |
+| P5 | Evaluation protocol (baseline, sets, tolerance) | prep lane | **done (draft)** |
 
 ## Prep gates
 
 - **P-G0:** dossier complete; no contradictions; branches pushed. **Pass.**
 - **P-G1:** a reader can start the 35B project from `HANDOFF.md` without asking
   where the source, exporter, converter, tokenizer or MTP/vision paths are.
-- **P-G2:** the 35B project accepts the pod spec/budget, the llama.cpp-first
-  runtime, and the MTP/vision requirements.
+- **P-G2:** the 35B project accepts the llama.cpp-first runtime and the
+  MTP/vision requirements, and fills in the provider/budget fields in `POD.md`.
 
 ## Proposed 35B project plan (future owner, draft)
 
@@ -51,8 +52,8 @@ decide the serving route only if the loop shows signal.
    blocks, 256 experts, PLE layer 1, 128-wide PLE rows and geometry.
 2. **Q4-P2 — MTP + vision.** Export the MTP-only draft with the converter
    (`--mtp`); export the F16 mmproj; verify image and draft acceptance.
-3. **Q4-P3 — body/PLE sweep.** Q8_0→Q4_K_M; PLE Q4→Q2; score PPL/KLD,
-   hard-90/subset-30, LCB/AIME/GPQA, vision, MTP; pick the Pareto point.
+3. **Q4-P3 — body/PLE sweep.** Q8_0→Q4_K_M; PLE Q4→Q2; score per
+   `EVAL-PROTOCOL.md` (text, PPL/KLD, vision, MTP); pick the Pareto point.
 4. **Q4-P4 — serve.** Scion llama.cpp text+vision+MTP; 32k→64k; memory.
 5. **Q4-P5 — loop (separate approval).** PyTorch adapter port, one-step fit,
    short SFT, paired T=1/T=2 eval. Serving route decided after signal.

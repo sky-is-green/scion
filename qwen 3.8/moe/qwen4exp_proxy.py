@@ -1782,9 +1782,28 @@ def quantize_rows(rows: torch.Tensor, bits: int, group: int = 32
 # ------------------------------------------------------------- FP8 loader ----
 
 def _q4_text_config(model_dir: Path):
+    """Load the text config for a qwen4_exp/qwen4_moe checkpoint.
+
+    Qwen4-35B-A3B ships ``model_type: qwen4_moe`` and declares transformers
+    5.26.0.dev0. Older transformers builds raise on AutoConfig, so fall back to
+    config.json and build the compatible Qwen4ExpTextConfig directly.
+    """
     from transformers import AutoConfig
-    cfg = AutoConfig.from_pretrained(str(model_dir))
-    return getattr(cfg, "text_config", cfg)
+    try:
+        cfg = AutoConfig.from_pretrained(str(model_dir))
+        return getattr(cfg, "text_config", cfg)
+    except Exception as exc:
+        from transformers import Qwen4ExpTextConfig
+        cfg_path = Path(model_dir) / "config.json"
+        if not cfg_path.exists():
+            raise
+        raw = json.loads(cfg_path.read_text())
+        text = raw.get("text_config", raw)
+        if not isinstance(text, dict):
+            raise
+        print(f"[qwen4] AutoConfig failed ({type(exc).__name__}); "
+              f"building Qwen4ExpTextConfig from {cfg_path}")
+        return Qwen4ExpTextConfig(**text)
 
 
 def _load_index(model_dir: Path) -> dict:

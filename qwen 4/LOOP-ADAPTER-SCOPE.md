@@ -26,6 +26,22 @@ The QFN work gives us the math, the PyTorch modules and the runtime lessons; the
   - the Strata `qfn-loop` port is QFN-specific. It is not a Qwen4 runtime; the
     engine compiles QFN geometry and needs a separate port.
 
+## Local Qwen4 validation (2026-12-04)
+
+`qwen 4/tests/test_qwen4_loop_tiny.py` builds a 4-layer synthetic Qwen4 model
+(hidden 64, 4 experts, GDN + QSA + PLE) from `Qwen4ExpTextConfig`, attaches the
+preserved loop adapter, and checks:
+
+- T=1 is bit-exact against the base forward (max diff 0.0);
+- T=2 forward/backward is finite; only adapter parameters get gradients;
+- the Qwen4 module names match the adapter targets (8 on a GDN layer, 7 on a QSA
+  layer);
+- `_q4_text_config` falls back to `config.json` + `Qwen4ExpTextConfig` when
+  `AutoConfig` rejects `qwen4_moe`.
+
+This is CPU/random-weight evidence for module wiring, not a quality or memory
+result. The test passes locally; no weights are downloaded.
+
 ## Why Qwen4-35B is a better loop target
 
 | | QFN 176B | Qwen4-35B |
@@ -56,11 +72,25 @@ SSD/CPU, which makes a short SFT realistic.
 - **Vision/MTP:** the loop is text-only; keep the F16 vision tower and the MTP
   sidecar untouched.
 
+**Recommended first arm (proposed, not decided):** core L12–28, T=2, rank 16,
+coda 8, 1–2k examples, 300–600 steps, controls B0 (T=1) and B1 (flat adapter).
+L12–28 is four 4-layer blocks and the proportional match to the QFN [16,32)
+band on 48 layers. T=3 only if T=2 is stable and positive.
+
+**Local fit estimate (paper, not measured):** compact experts ~7 GB on GPU1,
+dense body ~5.6 GB on GPU0, adapter ~0.3 GB + AdamW state ~1 GB, activations
+~1–2 GB; PLE Q4_0 ~11.5 GB stays on SSD/CPU and is read row-wise. The QFN
+one-step stopped at 44/48; Qwen4 is smaller, but this needs a measured one-step
+before promising a training run. The local box is 2×20 GB + 30 GB. The compact
+and one-step rigs default to the QFN 48-layer geometry; pass `--layers 40` and
+the Qwen4 PLE layer for Qwen4.
+
 ## Runtime route (decided after signal)
 
 1. **PyTorch proxy first** — train and evaluate with `qwen4exp_loop.py`; this is
-   the only route that does not depend on a serving port. It needs the Qwen4
-   config shim or `transformers 5.26.0.dev0`.
+   the only route that does not depend on a serving port. The shared proxy has
+   the `qwen4_moe` config fallback; native `AutoModel` still needs
+   `transformers 5.26.0.dev0`.
 2. **llama.cpp** — the likely serving path because the base model is
    llama.cpp-first. The Scion fork has no Qwen4 loop adapter yet; the public
    `feat/looped-qwen4exp` work is the reference. A serving port is a post-SFT
@@ -82,11 +112,12 @@ stable and the PyTorch loop shows signal; the loop needs a known-good base.
 
 ## Evaluation
 
-- Paired T=1 vs T=2 on the frozen subset-30 (or a fresh 35B set), same prompts,
-  seeds, caps.
-- LCB-40 / AIME-30 / GPQA-50 at 24k when available; vision and MTP separate.
-- Metrics: correctness (McNemar), tokens, wall, truncation, VRAM/RSS.
-- Positive signal → larger set; neutral/negative → record and stop.
+- Paired T=1 vs T=2 on a frozen Qwen4 hard set of at least 50 items per arm
+  (100 preferred), same prompts, seeds and caps. The QFN 30-item screen is a
+  screen, not a gate.
+- LCB-40 / AIME-30 / GPQA-50 at 24k; vision and MTP separate.
+- Metrics: McNemar exact plus bootstrap CI, tokens, wall, truncation, VRAM/RSS.
+- Positive signal -> larger set; neutral/negative -> record and stop.
 
 ## Gates (proposed)
 

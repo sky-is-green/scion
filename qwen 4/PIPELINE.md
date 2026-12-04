@@ -59,9 +59,9 @@ export LLAMA="$WORK/scion-llama.cpp/build-pod/bin"
 
 The checkpoint declares `transformers 5.26.0.dev0`; local 5.24/5.22 do not
 recognize `qwen4_moe`. The Scion exporter reads `config.json` directly and is
-fine; the PyTorch proxy/loop harness is not. Pin the model's version on the pod,
-or add a small `Qwen4MoeTextConfig` shim that maps `qwen4_moe_text` to
-`Qwen4ExpTextConfig`.
+fine; the PyTorch proxy/compact path now has a `config.json` fallback to
+`Qwen4ExpTextConfig`. Native `AutoModel`/`from_pretrained` on the pod still
+needs the pinned version.
 
 Strata is not built for Qwen4. Its QFN kernels reject the 2048-wide body at
 load; a Qwen4 Strata port is a separate engine project.
@@ -102,9 +102,11 @@ cp "$Q4SRC/tokenizer-compat/merges.txt"             "$Q4SRC/merges.txt"
 ```
 
 `tokenizer-compat/tokenizer.json` is LFS-backed; `hf download` fetches the real
-13 MB file. A local check on 2026-12-04 found the compat BPE and the reference
-`Qwen4Tokenizer` produce identical IDs on plain text, code, special tokens, the
-image token and a chat-template prompt. Re-check on the pod with the official
+13 MB file. A local 100-prompt check on 2026-12-04 (plain text, code, punctuation,
+special tokens, the image token and a chat-template prompt) found the compat
+BPE and the reference `Qwen4Tokenizer` produce identical IDs. The reference
+tokenizer was loaded with the optional `xgrammar` import stubbed; only basic
+encode/chat-template paths were used. Re-check on the pod with the official
 processor before scoring.
 
 The PLE test needs layer 1 plus shards `00001`–`00010` (~18 GB more). Add
@@ -189,9 +191,9 @@ done
 ```
 
 `repack_body_kquant.sh` bit-copies experts/PLE/adapters and only retypes the
-body. Verify the expert type survives as `TQ1_0_G128`/`PTQ1_0` and the PLE table
-stays Q4_0; if the fork’s quantizer rejects the alias, use `TQ1_0_G128` in the
-`--tensor-type` pattern.
+body. The script uses `TQ1_0_G128` (type 143); `PTQ1_0` is the legacy gguf-py
+enum name, not a `llama-quantize` type name. Verify the expert type survives as
+`TQ1_0_G128` and the PLE table stays Q4_0.
 
 Expected rough sizes (measure, do not trust):
 
@@ -239,20 +241,23 @@ Strata serving path.
 ## 8. Validation order
 
 1. Tokenizer parity: compat BPE vs the reference Qwen4 tokenizer on a frozen
-   prompt set; IDs must match before any score.
+   prompt set; IDs must match before any score. Also verify EOS: the
+   generation config lists `[248046, 248044]`; the server must stop on both.
+   The PLE hash uses 248044.
 2. One-layer slice: converter + llama.cpp load + finite logits; MTP and vision
    load independently.
 3. Text-only short prompt + 4k prompt; finite logits, sane output.
 4. Vision: one image + question; confirm the encoder path.
 5. MTP: draft acceptance and identical greedy output vs no-MTP.
 6. Long context: 32k, then 64k; watch VRAM/RSS.
-7. Quality sweep: PPL/KLD, hard-90/subset-30, LCB/AIME/GPQA, vision tasks.
+7. Quality sweep per `EVAL-PROTOCOL.md`: PPL/KLD, the frozen hard set,
+   LCB/AIME/GPQA, vision tasks.
 8. Only then pick the body/PLE/MTP quant Pareto point.
 
 ## 9. Known open items
 
 - Tokenizer parity on the pod with the official processor, beyond the local
-  five-sample check.
+  100-prompt check.
 - `qwen4-40-layer-label.patch` (display-only) and the one-layer slice.
 - `llama-server -md` path for the MTP-only draft; fallback is the in-file block.
 - `repack_body_kquant.sh` alias `PTQ1_0` vs `TQ1_0_G128`.
