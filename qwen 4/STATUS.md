@@ -40,18 +40,22 @@ readiness; `$60` cap approved.**
   envelope, B0 on the same pod, 90/300 eval staging, and the 3 pp/5 pp CI
   tolerance.
 
-## Local pilot (2026-12-04)
+## Local and pod pilot (2026-12-04)
 
-`PILOT-NOTES.md` records the free local dry-run. Headlines:
+`PILOT-NOTES.md` records both dry-runs. Headlines:
 
 - 6-shard slice (~13.5 GB), 4-layer text slice; 1-layer crashes the hybrid
   KV cache.
-- Text 4l, Q6_K repack, and mmproj/vision CLI pass locally.
-- MTP `-md` is blocked: draft `n_embd_out` vs target `n_embd_nextn` assert,
-  then a null `out_ids` buffer on first decode; fallback is in-file MTP.
+- Local: text 4l, Q6_K repack, and mmproj/vision CLI pass.
+- Pod: L40S CUDA build passes; 4-layer text generates at 225 tok/s; vision
+  encodes in 28 ms; spend `$0.99`, balance `$8.49`, pod terminated.
+- MTP `-md` is blocked on CPU and CUDA: draft `n_embd_out` vs target
+  `n_embd_nextn` assert, then a null `out_ids` buffer on first decode. The
+  in-file MTP path also crashed on CPU. Q4-G2 needs engine work.
 - Chat template must be copied to the model root; EOS needs 248044 too.
 - New patches: converter map, private-type validation; experimental MTP width.
-- New scripts: `scripts/make_slice_index.py`, `scripts/local_slice_pilot.sh`.
+- New scripts: `make_slice_index.py`, `local_slice_pilot.sh`,
+  `pod_pilot.sh`.
 
 ## Runtime decision
 
@@ -67,13 +71,15 @@ readiness; `$60` cap approved.**
 
 ## Not started / blocked
 
-- **Booking:** provider/GPU/region/rate deferred to pilot readiness; written go
-  required. The `$60` cap is approved.
-- No pod, no 60.2 GB full source, no full export, no quant sweep, no serving.
+- **Full booking:** deferred to full-lane readiness; written go required. The
+  `$60` cap is approved; the `$9` pilot is spent ($0.99).
+- Pilot pod terminated; no 60.2 GB full source, no full export, no quant
+  sweep, no serving.
 - `qwen4-hard-v1` confirm set not built/frozen yet; screen 90 reuses
   `items_r2`.
 - Tokenizer parity on the pod with the official processor.
-- CUDA build, 4-layer slice and `case 40` label on the pod; MTP `-md` blocked.
+- **MTP:** `-md` and the CPU in-file path both crash; Q4-G2 is blocked until
+  the engine path is fixed or an in-file exporter is written.
 - 128-wide PLE runtime load; PLE table not in the 6-shard slice.
 - Strata Qwen4 port (separate project).
 - Loop core band/T/data and runtime route are a scope proposal only; separate
@@ -81,8 +87,8 @@ readiness; `$60` cap approved.**
 
 ## Next
 
-1. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
-2. Run the pod pilot with the 6-shard 4-layer slice on the cheapest 48 GB card;
-   validate the CUDA build, text, vision and the MTP fallback.
-3. When the full lane is pilot-ready, verify stock/rate against the `$60`
+1. Fix the Qwen4 MTP path or write the in-file MTP exporter; do not start the
+   full lane until Q4-G2 can pass.
+2. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
+3. When the full lane is MTP-ready, verify stock/rate against the `$60`
    formula, approve the booking in writing, then run the full slice gate.

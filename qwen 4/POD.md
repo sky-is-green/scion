@@ -1,9 +1,9 @@
 # Pod plan — Qwen4-35B-A3B Scion ternary
 
-**Status (2026-12-04): planning frozen; `$9` pilot authorized; full booking
-deferred.** The `$60` full-lane cap is approved. This dossier does not rent a
-pod by itself; the pilot booking is authorized within `$9`. See `DECISIONS.md`
-and `PILOT-NOTES.md`.
+**Status (2026-12-04): planning frozen; `$9` pilot done; full booking
+deferred.** The `$60` full-lane cap is approved. The pilot spent `$0.99`
+(L40S, 3,238 s) and the pod was terminated; balance `$8.49`. See
+`DECISIONS.md` and `PILOT-NOTES.md`.
 
 ## Why a pod
 
@@ -128,7 +128,7 @@ not schedule it before the body is stable.
 ## Approval gates
 
 - **Budget cap:** `$60` full lane approved; `$9` pilot sub-cap approved.
-- **Pilot booking:** authorized within `$9` (A40, 6 h, stop at `$7`).
+- **Pilot booking:** done; spent `$0.99`, pod terminated.
 - **Full booking:** written go required; provider/GPU/region/rate deferred to
   full-lane readiness.
 - **Pilot slice download:** part of the pilot approval (6 shards, ~13.5 GB).

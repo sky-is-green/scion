@@ -102,6 +102,49 @@ The script uses the CPU build in `scion-llama.cpp-qwen4/build-cpu-qwen4`.
 `scion-llama.cpp-qwen4` is a local worktree with the converter, label,
 `ggml_validate_row_data` and MTP-width patches applied. No commit or push.
 
+## Pod pilot - 2026-12-04
+
+Pod `a2shzfc0lbsx44`, L40S 48 GB, Secure, EUR-IS-2, `$1.09/h`, 50 GB volume,
+30 GB container. A40/A6000 showed no stock at create time; the L40S was the
+cheapest available 48 GB card. Uptime 3,238 s; spend **`$0.99`**; balance after
+delete **`$8.49`**. The pod and volume were terminated after the logs were
+copied; no storage charge remains.
+
+What passed on CUDA:
+
+- Build with the three patches succeeded after setting
+  `CUDACXX=/usr/local/cuda/bin/nvcc` and
+  `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89`. CMake did not find `nvcc`
+  from the default PATH; this is the pod-build gotcha.
+- 6-shard download 13.5 GB; the HF client stalled on shards 11/12, so they were
+  fetched with parallel HTTP ranges. All six sha256 hashes match.
+- 4-layer text GGUF loads and generates on CUDA: **225.6 tok/s** generation
+  (4-layer slice, so speed is not a 40-layer number).
+- mmproj/vision CLI encodes the test image on CUDA in **28 ms** and completes.
+- Pod exporter path is very slow: the 4-layer export ran >10 min without
+  finishing on the pod's EPYC 7452 / network volume, versus 36 s locally. The
+  pilot used the local text/MTP/mmproj GGUFs for the runtime tests. Treat pod
+  export throughput as a separate performance item; it is not a correctness
+  failure.
+
+What failed on CUDA:
+
+- `llama-server -md` with the MTP-only draft hits the same
+  `n_embd_out != n_embd_nextn` assert (8192 vs 2048).
+- With the experimental `qwen4-mtp-width.patch`, the server loads, but the
+  first decode crashes in `llm_graph_input_out_ids::set_input` with a null
+  buffer. This is the same failure as CPU, so the MTP `-md` path is incomplete
+  on both backends.
+- The in-file MTP converter path on CPU also crashed in `out_ids`; it was not
+  repeated on CUDA after the separate draft failed identically. The in-file MTP
+  fallback therefore also needs engine work.
+
+Pod logs are in `models-qwen4/pod-pilot/pod-pilot-logs.tgz` locally.
+
+**Conclusion:** the CUDA build, text and vision paths are good. MTP is the sole
+blocker; Q4-G2 cannot pass without an engine fix or a working in-file MTP
+implementation.
+
 ## Consequences for the pod pilot
 
 - Budget the **6-shard** slice (5 + `00013`), ~13.5 GB, not 9 GB.
@@ -110,6 +153,6 @@ The script uses the CPU build in `scion-llama.cpp-qwen4/build-cpu-qwen4`.
   record MTP as a known blocker before the full run.
 - The pod build must include the converter map patch, the private-type
   validation patch, and the chat-template staging.
-- The local dry-run already covers the export/convert/load path; the pod
-  pilot should focus on the CUDA build, the same 6-shard slice on CUDA, and
-  the server/vision/MTP paths.
+- The pod pilot did the CUDA build, the same 6-shard slice on CUDA, and the
+  text/vision/MTP paths. The next work is the MTP engine fix; the full lane
+  should not start until Q4-G2 can pass.
