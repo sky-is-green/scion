@@ -10,13 +10,27 @@ architecture gets its own top-level folder.
 
 | folder | model | state |
 |---|---|---|
-| [`qwen 3.8/`](qwen%203.8/README.md) | Scion Qwen3.8-Flash-Next 176B and Qwen3.8-35B-A3B releases, MTP drafters, corrections, QFN loop work | released / closed lane |
+| [`qwen 3.8/`](qwen%203.8/README.md) | Scion Qwen3.8-Flash-Next 176B and Qwen3.8-35B-A3B releases, MTP drafters, corrections, QFN loop work | released / closed / superseded |
 | [`qwen 4/`](qwen%204/README.md) | Qwen4-35B-A3B ternary pipeline and loop-adapter preparation | **prep only; not executed** |
-| future | any new family | add a new top-level folder |
 
 The shared method, runtime contract, negative register and platform notes live
 at the repo root and in [`docs/`](docs). Model-specific plans, configs,
 results and release cards stay inside their family folder.
+
+## What Scion is
+
+Scion is a research and release toolchain for making large sparse MoE
+checkpoints smaller and locally runnable, and for measuring what survives the
+compression. It is used to:
+
+- produce deployable ternary GGUF bodies with trained corrections, PLE tables
+  and MTP drafters;
+- compare compression recipes against full-precision and flat controls;
+- test optional recurrent-depth (loop) adapters on a frozen body;
+- publish model cards, negative results and runtime contracts.
+
+It is not a serving engine. Releases run on external runtimes; the boundary is
+the contract linked below.
 
 ## How Scion works
 
@@ -48,7 +62,6 @@ docs/
   CONTAINER-NAMES.md      Scion GGUF types and block geometry
 qwen 3.8/                 released Qwen3.8-Flash-Next work
 qwen 4/                   Qwen4-35B-A3B prep dossier
-<family>/                 future models, same pattern
 ```
 
 ## Start here
@@ -60,14 +73,6 @@ qwen 4/                   Qwen4-35B-A3B prep dossier
 - **Negative results:** [`docs/FAILURES.md`](docs/FAILURES.md)
 - **Platform/runtime scope:** [`docs/PLATFORM-SCOPE.md`](docs/PLATFORM-SCOPE.md)
 - **Container types:** [`docs/CONTAINER-NAMES.md`](docs/CONTAINER-NAMES.md)
-
-## Adding a model family
-
-1. Create a top-level folder named after the family (`qwen 5/`, `llama 4/`, …).
-2. Keep its `README.md`, `PLAN.md`, `STATUS.md`, configs, results and model
-   cards inside that folder.
-3. Put only genuinely repo-wide contracts and registers in `docs/`.
-4. Do not move another family’s artifacts into a shared working tree.
 
 ## License
 

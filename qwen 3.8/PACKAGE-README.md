@@ -1,6 +1,6 @@
 # 3.8 Qwen package
 
-Frozen Scion Qwen3.8-Flash-Next work. The lane is closed. The repository root is
+Frozen Scion Qwen3.8-Flash-Next work. **Released / closed / superseded.** The repository root is
 `$WORK/scion`; this folder is `qwen 3.8/`.
 
 - The Scion suite is this `qwen 3.8/` folder on branch `3.8-qwen`. There is no
