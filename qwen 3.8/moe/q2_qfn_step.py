@@ -41,7 +41,7 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--dense-device", default="cuda:0")
     ap.add_argument("--expert-device", default="cuda:1")
-    ap.add_argument("--out", default="/home/penis/Desktop/scion-v3/results/qfn/q2-one-step.json")
+    ap.add_argument("--out", default=str(Path(__file__).resolve().parents[1] / "results/qfn/q2-one-step.json"))
     args = ap.parse_args()
 
     shard_dir = args.shard_dir or str(Path(args.model_dir) / "shards")

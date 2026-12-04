@@ -66,5 +66,6 @@ $WORK/scion/qwen 3.8/               # reference suite (inside the scion repo roo
 $WORK/scion-llama.cpp/             # shared converter/quantizer (analysis/ppl-stream + patch)
 $WORK/strata/                      # shared serving engine (qfn-loop)
 $WORK/models-qwen4/                # future pod-side source/outputs
-$WORK/scion/qwen 3.8/lane/          # closed 3.8/QFN lane + results
+$WORK/scion/qwen 3.8/results/qfn/   # closed QFN loop results
+$WORK/scion/qwen 3.8/docs/QFN-LOOP.md
 ```
