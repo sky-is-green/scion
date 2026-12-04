@@ -195,6 +195,11 @@ body. The script uses `TQ1_0_G128` (type 143); `PTQ1_0` is the legacy gguf-py
 enum name, not a `llama-quantize` type name. Verify the expert type survives as
 `TQ1_0_G128` and the PLE table stays Q4_0.
 
+Screen each body on 90 items at 16k against B0; confirm the smallest body that
+passes on the 300-item `qwen4-hard-v1` set at 32k. At most two confirm runs. PLE
+Q2 is optional after Q4_0 passes; it is not a release requirement. See
+`EVAL-PROTOCOL.md`.
+
 Expected rough sizes (measure, do not trust):
 
 | piece | size |
@@ -250,18 +255,23 @@ Strata serving path.
 4. Vision: one image + question; confirm the encoder path.
 5. MTP: draft acceptance and identical greedy output vs no-MTP.
 6. Long context: 32k, then 64k; watch VRAM/RSS.
-7. Quality sweep per `EVAL-PROTOCOL.md`: PPL/KLD, the frozen hard set,
-   LCB/AIME/GPQA, vision tasks.
-8. Only then pick the body/PLE/MTP quant Pareto point.
+7. Quality: B0 on the same pod; screen 90 at 16k for the body sweep; confirm the
+   smallest passing body on `qwen4-hard-v1` 300 at 32k; PPL/KLD retention;
+   vision and MTP gates. Pick the Pareto point only after the confirm passes.
+8. Official LCB-40 / AIME-30 / GPQA-50 at 24k are conditional: run B0 + the
+   final candidate only if budget remains, otherwise defer to a separate eval
+   window. Do not substitute published numbers for the paired baseline.
 
 ## 9. Known open items
+
+Planning is frozen in `DECISIONS.md`. These are pod checks, not open decisions:
 
 - Tokenizer parity on the pod with the official processor, beyond the local
   100-prompt check.
 - `qwen4-40-layer-label.patch` (display-only) and the one-layer slice.
 - `llama-server -md` path for the MTP-only draft; fallback is the in-file block.
-- `repack_body_kquant.sh` alias `PTQ1_0` vs `TQ1_0_G128`.
-- PLE Q2 quality threshold; pre-register it against PLE Q4_0.
-- Baseline for the quality tolerance: FP8 source in a reference runtime, not a
-  Scion variant.
+- 128-wide PLE runtime load; expert type survives as `TQ1_0_G128`.
+- PLE Q2 quality threshold; Q2 is optional, not a release requirement.
+- The FP8 B0 reference runtime build and whether it fits 32k; 16k fallback for
+  both arms if not.
 - Strata Qwen4 port (separate engine project, not a body gate).

@@ -1,13 +1,14 @@
 # 4 Qwen status
 
 Updated: 2026-12-04
-Phase: **prep dossier complete; llama.cpp-first runtime decided. No Qwen4-35B
-execution started.**
+Phase: **planning frozen; execution not started. Pod booking deferred to pilot
+readiness; `$60` cap approved.**
 
 ## Ready
 
-- `README.md`, `HANDOFF.md`, `ARCHITECTURE.md`, `PIPELINE.md`, `POD.md`,
-  `LOOP-ADAPTER-SCOPE.md`, `EVAL-PROTOCOL.md`, `OPEN-QUESTIONS.md`, `PLAN.md`.
+- `README.md`, `HANDOFF.md`, `DECISIONS.md`, `ARCHITECTURE.md`, `PIPELINE.md`,
+  `POD.md`, `LOOP-ADAPTER-SCOPE.md`, `EVAL-PROTOCOL.md`, `EVAL-SETS.md`,
+  `OPEN-QUESTIONS.md`, `PLAN.md`.
 - `reference/qwen4-35b-fp8-config.json`, `reference/QWEN4-MODEL-CARD.md`,
   `reference/model.safetensors.index.json`, `reference/tensor-inventory.json`.
 - Scion exporter geometry fixed for Qwen4-35B (inner 4096, state 128,
@@ -35,6 +36,9 @@ execution started.**
 - Structure pushed to `scion-test`; `main` untouched.
 - Qwen4Moe converter patch preserved at `qwen 4/patches/qwen4moe-converter.patch`;
   applies to `scion-llama.cpp` `analysis/ppl-stream`.
+- **Planning freeze:** `DECISIONS.md` records the `$60` cap, L40S/A100
+  envelope, B0 on the same pod, 90/300 eval staging, and the 3 pp/5 pp CI
+  tolerance.
 
 ## Runtime decision
 
@@ -50,15 +54,22 @@ execution started.**
 
 ## Not started / blocked
 
+- **Booking:** provider/GPU/region/rate deferred to pilot readiness; written go
+  required. The `$60` cap is approved.
 - No pod, no 60.2 GB download, no export, no quant sweep, no serving.
+- `qwen4-hard-v1` confirm set not built/frozen yet; screen 90 reuses
+  `items_r2`.
 - Tokenizer parity on the pod with the official processor.
 - `case 40` label and one-layer slice; `llama-server -md` for the MTP draft.
-- PLE Q2 threshold; verify the repacked expert type on the slice.
+- 128-wide PLE runtime load; vision image test; expert-type check on the slice.
 - Strata Qwen4 port (separate project).
-- Loop core band/T/data and runtime route are a scope proposal only.
+- Loop core band/T/data and runtime route are a scope proposal only; separate
+  approval.
 
 ## Next
 
-Review the updated `PLAN.md`, `PIPELINE.md`, `POD.md`, `OPEN-QUESTIONS.md` and
-`LOOP-ADAPTER-SCOPE.md`. The future 35B project decides pod/provider/budget; this
-prep lane does not execute the 35B run.
+1. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
+2. Run a local dry-run if useful (synthetic one-layer Qwen4 export/converter/
+   llama.cpp load) before booking.
+3. When pilot-ready, verify stock/rate against the `$60` formula, approve the
+   booking in writing, then run the slice gate in `POD.md`.

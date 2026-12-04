@@ -1,58 +1,107 @@
-# Qwen4-35B evaluation protocol (draft)
+# Qwen4-35B evaluation protocol (frozen v1)
 
-**Status: proposed, not run.** Freeze ids, prompts, sampling, caps and graders
-before any candidate is scored. The QFN 30-item screen is a reference, not the
-Qwen4 gate.
+**Status: frozen 2026-12-04; not run.** Freeze ids, prompts, sampling, caps and
+graders before any candidate is scored. The QFN 30-item screen is a reference,
+not the Qwen4 gate. See `DECISIONS.md` for the planning record and
+`EVAL-SETS.md` for the set construction/freeze checklist.
 
 ## 1. Baselines and arms
 
 | arm | weights | purpose |
 |---|---|---|
-| B0 | `Qwen/Qwen4-35B-A3B-FP8` in a reference runtime (vLLM/SGLang) | primary baseline |
-| B1 | BF16 dequant of the same source | fallback if B0 is unavailable |
+| B0 | `Qwen/Qwen4-35B-A3B-FP8` in vLLM/SGLang on the same pod | primary baseline |
+| B1 | BF16 dequant of the same source | fallback only if B0 is unavailable |
 | S-body | Scion ternary experts + F16 body + Q4_0 PLE | isolate expert loss |
 | S-candidate | ternary experts + body/PLE sweep point | release candidate |
-| S-ple2 | candidate with PLE Q2 | PLE size/quality trade |
+| S-ple2 | candidate with PLE Q2 | optional PLE size trade |
 
-Every arm uses the same prompts, seeds, caps and graders. B0/B1 and the Scion
-arm must be run on the same day or on the same frozen prompt set.
+B0 runs on the same pod as the candidate. Use 32k context if it fits; if it does
+not, use **16k for both B0 and the candidate** and record the fallback before
+scoring. In that case the confirm-set completion cap is also 16k; the screen
+stays 16k. B1 is not a substitute for B0 unless B0 cannot load the Qwen4
+architecture in any reference runtime; record that as a blocker.
+
+Every arm uses the same prompts, seeds, caps and graders. B0 and the Scion
+arm must be run on the same frozen prompt set, preferably on the same day.
 
 ## 2. Sets
 
-- **Hard paired set:** a fresh Qwen4-compatible held-out set, at least 100
-  items per family or a pre-registered size with a confidence interval. Do not
-  reuse the QFN 30-item screen as the only gate; it cannot resolve 2 pp.
-- **Official sets:** LiveCodeBench v6 40-problem subset, AIME 2025 (30),
-  GPQA-Diamond (50), at 24k or 32k. Freeze the exact ids before scoring.
-- **Long context:** a 32k and a 64k retrieval/long-CoT probe; report separately.
-- **Vision:** a frozen image set with OCR/chart/real-image questions; compare
-  F16 mmproj only. Do not ternarise the tower.
-- **MTP:** draft acceptance and identical greedy output vs no-MTP on the same
-  prompts.
+### Screen 90
 
-The hard set must not overlap the training data or the official sets used for
-the release claim.
+- 30 items per family (reasoning, coding, tools) from the existing
+  `heldoutlab/bonsai2-27b-test` `items_r2` pool, ordered by its stable hash.
+- This is a superset of the QFN 30-item screen. It is used **only to rank the
+  body sweep and catch gross loss**, not as the release gate.
+- 16k completion cap.
+
+### Confirm 300 (`qwen4-hard-v1`)
+
+- 100 items per family, fresh and frozen before any candidate output.
+- **Reasoning:** AIME 2024/2025, HMMT 2024/2025 and MATH-500 level 5, excluding
+  the official AIME-30 and the screen 90.
+- **Coding:** LiveCodeBench v6 held-out problems and Codeforces 1800–2400,
+  excluding LCB-40; deterministic tests.
+- **Tools:** fresh multi-step tool-use tasks with deterministic graders, fixed
+  seed, no overlap with training data.
+- Manifest: id, prompt hash, grader hash, seed, cap, family. Any change makes a
+  new protocol version.
+- 32k completion cap.
+
+The screen is allowed to reuse the `items_r2` pool; the confirm set must be
+fresh and disjoint from the screen, the official sets and any training data.
+
+### Official sets
+
+- LiveCodeBench v6 40-problem subset, AIME 2025 (30), GPQA-Diamond (50), at
+  24k. Freeze exact ids before scoring.
+- Run only B0 and the final candidate, after the confirm gate, if budget and
+  time remain. Otherwise defer to a separate approved eval window and mark the
+  release claim as "hard-set confirmed; official sets pending".
+
+### Long context
+
+- A 32k and a 64k retrieval/long-CoT probe; report separately. This is a
+  serving check, not a capability gate.
+
+### Vision
+
+- 150 frozen items: 50 OCR/DocVQA, 50 chart/ChartQA, 50 real-image/MMMU.
+- F16 mmproj only; do not ternarise the tower.
+- Primary baseline: B0 vision if vLLM/SGLang supports the Qwen4 vision path.
+- Fallback baseline: F16 body + the same mmproj in llama.cpp. In that case the
+  gate is "candidate within noise of the F16 arm"; because the mmproj is
+  unchanged, this isolates body loss.
+
+### MTP
+
+- 100-prompt acceptance set and 50-prompt greedy-identity set.
+- Primary baseline: B0 + source MTP if the reference runtime exposes
+  speculative acceptance.
+- Fallback baseline: F16 body + the same MTP draft in llama.cpp; gate is
+  "candidate acceptance within 3 pp of the F16 arm" and greedy output identity.
 
 ## 3. Sampling
 
 Use the Qwen4 model card defaults, not the QFN sampling:
 
 - thinking mode: `temperature=1.0`, `top_p=0.95`, `top_k=20`, `min_p=0.0`,
-  `reasoning_effort=high` (xhigh for the hard set);
+  `reasoning_effort=high` (xhigh for the confirm set if supported);
 - non-thinking mode: `temperature=0.7`, `top_p=0.80`, `top_k=20`,
   `min_p=0.0`;
-- context: 32k for the screen; 64k for the long-context check; 1M is native but
-  not a release target;
-- cap: 32k completion tokens, no early stop except the model's EOS.
+- context: 16k for the screen, 32k for the confirm, 64k for the long-context
+  check; 1M is native but not a release target;
+- completion cap: 16k screen, 32k confirm, 24k official; no early stop except
+  the model's EOS `[248046, 248044]`.
 
-Record the exact template/tokenizer version with each run.
+Record the exact template/tokenizer version with each run. The PLE hash uses
+`248044`.
 
 ## 4. Graders and metrics
 
 - code: unit tests / exact output where available; otherwise the frozen grader
   from the set;
 - AIME: integer answer extraction; GPQA: multiple-choice letter;
-- vision: exact match or the set's frozen grader;
+- vision: exact match/normalized match or the set's frozen grader;
 - MTP: acceptance rate, accepted tokens per step, output identity.
 
 Per item record: correct, completion tokens, wall time, decode tok/s,
@@ -68,30 +117,39 @@ the same teacher for every arm.
 
 ## 5. Freeze and order
 
-1. Freeze the hard set, official ids, prompts, seeds, caps and graders.
-2. Run B0/B1 and the no-change control.
-3. Run the body sweep; score text only.
-4. Add PLE Q2 only if Q4_0 is within tolerance.
-5. Run vision and MTP separately.
-6. Pick the Pareto point only after all gates pass.
+1. Freeze the confirm set (`qwen4-hard-v1`), official ids, prompts, seeds, caps
+   and graders.
+2. Build/verify B0 on the pod; run B0 and the no-change control on the screen.
+3. Run the body sweep on the screen; rank Q8_0 → Q6_K → Q5_K_M → Q4_K_M.
+4. Run the confirm set on B0 and the smallest body that passed the screen.
+5. If the confirm fails, fall back to the next larger body and confirm once
+   more; at most two confirm runs.
+6. Test PLE Q2 only after Q4_0 passes; it is an optional size trade, not a
+   release requirement.
+7. Run vision and MTP separately.
+8. Run official sets only if budget remains; otherwise defer.
+9. Pick the Pareto point only after all required gates pass.
 
 No peeking at candidate outputs before the set file is frozen. Any change to a
 prompt, cap or grader makes a new protocol version.
 
 ## 6. Tolerance and release gates
 
-Pre-register the tolerance before the sweep. Suggested starting point:
+**Frozen for the 300-item confirm set.** The `≤2 pp` starting point is revised:
+300 paired items resolve roughly 3–4 pp, not 2 pp. A 2 pp claim needs ~1,000
+items and a separate eval budget.
 
 | gate | criterion |
 |---|---|
-| text | no >2 pp drop on the hard set with a CI that excludes a larger loss |
-| retention | no >5% relative PPL/KLD degradation |
-| vision | within noise of the F16 mmproj baseline |
-| MTP | acceptance within 3–5 points of the source MTP |
+| text | observed drop ≤3 pp on the 300-item confirm set, and the upper 95% CI bound ≤5 pp |
+| retention | ≤5% relative PPL/KLD degradation |
+| vision | observed drop ≤3 pp, upper 95% CI ≤5 pp vs the F16 arm |
+| MTP | acceptance within 3 pp of the F16-body + same-draft arm; greedy identity |
 | serving | 32k text+vision+MTP without OOM on the chosen pod |
 
 A candidate that misses a gate is recorded as a negative, not silently shipped.
-Corrections are trained only if the sweep misses the text gate.
+Corrections are trained only if the confirm set misses the text gate and a
+separate approval is given.
 
 ## 7. Artifacts
 
@@ -99,13 +157,15 @@ Corrections are trained only if the sweep misses the text gate.
 - summary JSON with the protocol version and hashes;
 - grader payloads and truncation flags;
 - serve logs with VRAM/RSS;
-- a manifest with the source sha, GGUF hashes and runtime commit.
+- a manifest with the source sha, GGUF hashes and runtime commit;
+- the frozen `qwen4-hard-v1` manifest and all grader files.
 
-## 8. Open decisions
+## 8. Execution checks (not open planning questions)
 
-1. Which fresh hard set, and its size per family.
-2. Whether B0 is available in a reference runtime on the pod, or B1 is the
-   baseline.
-3. Whether the official sets are scored on the pod or a separate eval box.
-4. The exact vision set and grader.
-5. The pre-registered sample size/CI for the 2 pp tolerance.
+1. Which reference runtime build loads Qwen4 FP8 (pin the version; vLLM then
+   SGLang).
+2. Whether B0 fits 32k on the L40S; if not, the pre-registered 16k fallback.
+3. Official sets on the pod or a separate eval box; default is "same pod if
+   budget remains, otherwise separate".
+4. The exact vision set/grader files; freeze before the vision gate.
+5. The final confirm-set power check (300 items, 3 pp/5 pp CI).

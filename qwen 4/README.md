@@ -11,16 +11,24 @@ without rediscovering the architecture or the Scion pipeline.
 ## Read in this order
 
 1. `HANDOFF.md` — one page: what is ready, what is blocked, what to do first.
-2. `ARCHITECTURE.md` — Qwen4-35B-A3B geometry and tensor layout.
-3. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, serve.
-4. `POD.md` — pod spec, cost, stages and approval gates.
-5. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
-6. `EVAL-PROTOCOL.md` — baselines, sets, sampling, tolerance and release gates.
-7. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
-8. `PLAN.md` — prep phases and the proposed 35B plan (draft, not authorized).
+2. `DECISIONS.md` — frozen planning record: pod envelope, `$60` cap, baseline,
+   eval staging, tolerance and stop rules.
+3. `ARCHITECTURE.md` — Qwen4-35B-A3B geometry and tensor layout.
+4. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, serve.
+5. `POD.md` — pod spec, cost, stages and approval gates.
+6. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
+7. `EVAL-PROTOCOL.md` — baselines, sets, sampling, tolerance and release gates.
+8. `EVAL-SETS.md` — `qwen4-hard-v1` construction and freeze checklist.
+9. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
+10. `PLAN.md` — prep phases and the proposed 35B plan.
 
 ## Current state (2026-12-04)
 
+- **Planning frozen.** `DECISIONS.md` records the `$60` all-in pod cap, the
+  L40S 48 GB / A100 80 GB envelope, B0 on the same pod with FP8 vLLM/SGLang,
+  the 90-item screen + 300-item confirm, and the 3 pp/5 pp CI tolerance.
+  Booking is deferred to pilot/dry-run readiness; this is not a rent or
+  download authorization.
 - Source chosen: `Qwen/Qwen4-35B-A3B-FP8`, 60.2 GB, ungated, Apache-2.0.
 - **Nothing downloaded locally.** The pod downloads the source.
 - Scion exporter patched for Qwen4-35B GDN geometry:

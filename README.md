@@ -13,7 +13,7 @@ architecture gets its own top-level folder.
 | folder | model | state |
 |---|---|---|
 | [`qwen 3.8/`](qwen%203.8/README.md) | Scion Qwen3.8-Flash-Next 176B and Qwen3.8-35B-A3B releases, MTP drafters, corrections, QFN loop work | released / closed / superseded |
-| [`qwen 4/`](qwen%204/README.md) | Qwen4-35B-A3B ternary pipeline and loop-adapter preparation | **prep only; not executed** |
+| [`qwen 4/`](qwen%204/README.md) | Qwen4-35B-A3B ternary pipeline and loop-adapter preparation | **planning frozen; not executed** |
 
 The shared method, runtime contract, negative register and platform notes live
 at the repo root and in [`docs/`](docs). Model-specific plans, configs,

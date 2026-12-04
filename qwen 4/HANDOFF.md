@@ -4,16 +4,22 @@
 owns the pod, source download, export, sweep, serving and training. Do not run
 the 35B pipeline from this folder unless the lane is explicitly reopened.
 
+**Planning frozen 2026-12-04:** the `$60` pod cap is approved; baseline, eval
+staging and tolerance are fixed in `DECISIONS.md`. Booking is deferred to
+pilot/dry-run readiness. This is not a download or rent authorization.
+
 ## Read order
 
 1. `README.md`
-2. `ARCHITECTURE.md`
-3. `PIPELINE.md`
-4. `POD.md`
-5. `LOOP-ADAPTER-SCOPE.md`
-6. `EVAL-PROTOCOL.md`
-7. `OPEN-QUESTIONS.md`
-8. `PLAN.md`
+2. `DECISIONS.md`
+3. `ARCHITECTURE.md`
+4. `PIPELINE.md`
+5. `POD.md`
+6. `LOOP-ADAPTER-SCOPE.md`
+7. `EVAL-PROTOCOL.md`
+8. `EVAL-SETS.md`
+9. `OPEN-QUESTIONS.md`
+10. `PLAN.md`
 
 ## Runtime decision (2026-12-04)
 
@@ -53,29 +59,35 @@ the 35B pipeline from this folder unless the lane is explicitly reopened.
 
 ## What is not ready
 
-- No pod/budget; no 60 GB download; no export run.
+- **Booking:** provider/GPU/region/rate deferred to pilot readiness; the `$60`
+  cap is approved, the booking is not.
+- No pod; no 60 GB download; no export run.
+- `qwen4-hard-v1` confirm set, vision set and MTP set are not built/frozen yet.
 - Tokenizer parity on the pod with the official processor is still unconfirmed.
 - `qwen4exp.cpp` `case 40` label and the one-layer slice are untested.
+- 128-wide PLE runtime load; expert-type survival; vision image test.
 - `llama-server -md` for the Qwen4 MTP draft is unconfirmed.
-- `repack_body_kquant.sh` alias (`PTQ1_0` vs `TQ1_0_G128`) needs a pod test.
 - Strata Qwen4 support is not started; it is a separate engine project.
 - Loop adapter core/T/data and runtime route are a scope proposal, not a plan
   to execute.
 
 ## First five actions for the 35B project
 
-1. Fill in the provider/GPU/rate/max hours in `POD.md`; approve the spend.
-2. Create a pod venv with torch for the pod GPU; clone `scion-llama.cpp`
-   `analysis/ppl-stream` and apply `qwen4moe-converter.patch` and
-   `qwen4-40-layer-label.patch`; build `llama-quantize`, `llama-cli`,
-   `llama-server`, `llama-mtmd-cli`; pin `transformers 5.26.0.dev0` for native
-   `AutoModel` (the shared proxy has a config fallback).
+1. Build and freeze `qwen4-hard-v1`, the 150-item vision set and the MTP
+   acceptance set. Optionally run a local synthetic one-layer dry-run.
+2. When pilot-ready, verify stock/rate against the `$60` formula, approve the
+   booking in writing, create a pod venv with torch for the pod GPU; clone
+   `scion-llama.cpp` `analysis/ppl-stream` and apply
+   `qwen4moe-converter.patch` and `qwen4-40-layer-label.patch`; build
+   `llama-quantize`, `llama-cli`, `llama-server`, `llama-mtmd-cli`; pin
+   `transformers 5.26.0.dev0` for native `AutoModel` (the shared proxy has a
+   config fallback).
 3. Stage `tokenizer-compat/` and fetch the 5-shard slice; convert a one-layer
    text slice, MTP draft and mmproj; load them in llama.cpp.
 4. Run the ternary text+PLE export; verify 40 blocks, 256 experts, PLE layer 1,
    128-wide rows and geometry; then the F16 mmproj.
 5. Resolve the MTP `-md` path and test vision+MTP independently before the body
-   sweep; then sweep body and PLE.
+   sweep; then screen body/PLE on 90 and confirm the final body on 300.
 
 ## Boundaries
 
