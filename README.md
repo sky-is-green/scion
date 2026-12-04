@@ -2,8 +2,6 @@
   <img src="brand/scion-logo-dark.svg" alt="Scion — ternary MoE, corrections, loops" width="760">
 </p>
 
-# Scion
-
 Scion is a model-compression and training project for sparse MoE language
 models. It ternarises routed expert banks in place, keeps a protected
 high-precision path for the rest of the body, and trains small corrections and
