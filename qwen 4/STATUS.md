@@ -40,6 +40,19 @@ readiness; `$60` cap approved.**
   envelope, B0 on the same pod, 90/300 eval staging, and the 3 pp/5 pp CI
   tolerance.
 
+## Local pilot (2026-12-04)
+
+`PILOT-NOTES.md` records the free local dry-run. Headlines:
+
+- 6-shard slice (~13.5 GB), 4-layer text slice; 1-layer crashes the hybrid
+  KV cache.
+- Text 4l, Q6_K repack, and mmproj/vision CLI pass locally.
+- MTP `-md` is blocked: draft `n_embd_out` vs target `n_embd_nextn` assert,
+  then a null `out_ids` buffer on first decode; fallback is in-file MTP.
+- Chat template must be copied to the model root; EOS needs 248044 too.
+- New patches: converter map, private-type validation; experimental MTP width.
+- New scripts: `scripts/make_slice_index.py`, `scripts/local_slice_pilot.sh`.
+
 ## Runtime decision
 
 - **llama.cpp-first.** The Scion fork's `qwen4exp.cpp` reads geometry from the
@@ -56,12 +69,12 @@ readiness; `$60` cap approved.**
 
 - **Booking:** provider/GPU/region/rate deferred to pilot readiness; written go
   required. The `$60` cap is approved.
-- No pod, no 60.2 GB download, no export, no quant sweep, no serving.
+- No pod, no 60.2 GB full source, no full export, no quant sweep, no serving.
 - `qwen4-hard-v1` confirm set not built/frozen yet; screen 90 reuses
   `items_r2`.
 - Tokenizer parity on the pod with the official processor.
-- `case 40` label and one-layer slice; `llama-server -md` for the MTP draft.
-- 128-wide PLE runtime load; vision image test; expert-type check on the slice.
+- CUDA build, 4-layer slice and `case 40` label on the pod; MTP `-md` blocked.
+- 128-wide PLE runtime load; PLE table not in the 6-shard slice.
 - Strata Qwen4 port (separate project).
 - Loop core band/T/data and runtime route are a scope proposal only; separate
   approval.
@@ -69,7 +82,7 @@ readiness; `$60` cap approved.**
 ## Next
 
 1. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
-2. Run a local dry-run if useful (synthetic one-layer Qwen4 export/converter/
-   llama.cpp load) before booking.
-3. When pilot-ready, verify stock/rate against the `$60` formula, approve the
-   booking in writing, then run the slice gate in `POD.md`.
+2. Run the pod pilot with the 6-shard 4-layer slice on the cheapest 48 GB card;
+   validate the CUDA build, text, vision and the MTP fallback.
+3. When the full lane is pilot-ready, verify stock/rate against the `$60`
+   formula, approve the booking in writing, then run the full slice gate.

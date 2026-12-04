@@ -1,17 +1,24 @@
-From 994cfb65079fb0144f7d52849e308171ccafc389 Mon Sep 17 00:00:00 2001
-From: Scion lane <scion@localhost>
-Date: Fri, 4 Dec 2026 16:43:28 +0000
-Subject: [PATCH] convert: register Qwen4MoeForConditionalGeneration for text,
- MTP and mmproj
-
-Qwen4-35B-A3B uses the same qwen4_exp tensor layout (model.language_model.*,
-256 experts top-8, PLE layer 2, 1-layer MTP, Qwen3-VL vision tower) but the
-architecture string is Qwen4MoeForConditionalGeneration.  Alias it to the
-existing text and vision converters so --mtp and --mmproj work.
----
- conversion/qwen4exp.py | 5 +++--
- 1 file changed, 3 insertions(+), 2 deletions(-)
-
+diff --git a/conversion/__init__.py b/conversion/__init__.py
+index c22088530..228a5a264 100644
+--- a/conversion/__init__.py
++++ b/conversion/__init__.py
+@@ -292,6 +292,8 @@ TEXT_MODEL_MAP: dict[str, str] = {
+     "Qwen3_5TextModel": "qwen",
+     "Qwen4ExpForCausalLM": "qwen4exp",
+     "Qwen4ExpForConditionalGeneration": "qwen4exp",
++    "Qwen4MoeForCausalLM": "qwen4exp",
++    "Qwen4MoeForConditionalGeneration": "qwen4exp",
+     "RND1": "qwen",
+     "RWForCausalLM": "falcon",
+     "RWKV6Qwen2ForCausalLM": "rwkv",
+@@ -423,6 +425,7 @@ MMPROJ_MODEL_MAP: dict[str, str] = {
+     "Qwen3_5ForConditionalGeneration": "qwen3vl",
+     "Qwen3_5MoeForConditionalGeneration": "qwen3vl",
+     "Qwen4ExpForConditionalGeneration": "qwen4exp",
++    "Qwen4MoeForConditionalGeneration": "qwen4exp",
+     "RADIOModel": "nemotron",
+     "Sarashina2VisionForCausalLM": "sarashina2",
+     "SmolVLMForConditionalGeneration": "smolvlm",
 diff --git a/conversion/qwen4exp.py b/conversion/qwen4exp.py
 index 9680d2937..3c48bae47 100644
 --- a/conversion/qwen4exp.py
@@ -35,6 +42,3 @@ index 9680d2937..3c48bae47 100644
  @ModelBase.example("Qwen/Qwen3.8-Flash-Next")
  class Qwen4ExpVisionModel(Qwen3VLVisionModel):
      """The vision tower is an unmodified Qwen3-VL ViT."""
--- 
-2.56.1
-

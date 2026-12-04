@@ -13,14 +13,15 @@ without rediscovering the architecture or the Scion pipeline.
 1. `HANDOFF.md` — one page: what is ready, what is blocked, what to do first.
 2. `DECISIONS.md` — frozen planning record: pod envelope, `$60` cap, baseline,
    eval staging, tolerance and stop rules.
-3. `ARCHITECTURE.md` — Qwen4-35B-A3B geometry and tensor layout.
-4. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, serve.
-5. `POD.md` — pod spec, cost, stages and approval gates.
-6. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
-7. `EVAL-PROTOCOL.md` — baselines, sets, sampling, tolerance and release gates.
-8. `EVAL-SETS.md` — `qwen4-hard-v1` construction and freeze checklist.
-9. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
-10. `PLAN.md` — prep phases and the proposed 35B plan.
+3. `PILOT-NOTES.md` — local slice dry-run results, bugs found and pod impact.
+4. `ARCHITECTURE.md` — Qwen4-35B-A3B geometry and tensor layout.
+5. `PIPELINE.md` — Scion ternary export, MTP, vision, repack, serve.
+6. `POD.md` — pod spec, cost, stages and approval gates.
+7. `LOOP-ADAPTER-SCOPE.md` — what the QFN loop work implies for Qwen4-35B.
+8. `EVAL-PROTOCOL.md` — baselines, sets, sampling, tolerance and release gates.
+9. `EVAL-SETS.md` — `qwen4-hard-v1` construction and freeze checklist.
+10. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
+11. `PLAN.md` — prep phases and the proposed 35B plan.
 
 ## Current state (2026-12-04)
 
@@ -29,6 +30,10 @@ without rediscovering the architecture or the Scion pipeline.
   the 90-item screen + 300-item confirm, and the 3 pp/5 pp CI tolerance.
   Booking is deferred to pilot/dry-run readiness; this is not a rent or
   download authorization.
+- **Local slice pilot done (2026-12-04).** 6-shard/13.5 GB download, 4-layer
+  text slice, Q6_K repack and vision CLI pass; MTP `-md` is blocked. See
+  `PILOT-NOTES.md`. New patches: converter map, private-type validation;
+  experimental MTP width.
 - Source chosen: `Qwen/Qwen4-35B-A3B-FP8`, 60.2 GB, ungated, Apache-2.0.
 - **Nothing downloaded locally.** The pod downloads the source.
 - Scion exporter patched for Qwen4-35B GDN geometry:

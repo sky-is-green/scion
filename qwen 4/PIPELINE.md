@@ -40,11 +40,16 @@ git clone -b analysis/ppl-stream \
   https://github.com/sky-is-green/scion-llama.cpp "$WORK/scion-llama.cpp"
 git -C "$WORK/scion-llama.cpp" apply \
   "$WORK/scion/qwen 4/patches/qwen4moe-converter.patch" \
-  "$WORK/scion/qwen 4/patches/qwen4-40-layer-label.patch"
+  "$WORK/scion/qwen 4/patches/qwen4-40-layer-label.patch" \
+  "$WORK/scion/qwen 4/patches/qwen4-quantize-private-types.patch"
+# optional, experimental: qwen4-mtp-width.patch (gets past the width assert,
+# but -md still crashes; see PILOT-NOTES.md)
 ```
 
 The patches are not on `analysis/ppl-stream`; they must be applied. Check them
-with `git apply --check` before building.
+with `git apply --check` before building. `qwen4moe-converter.patch` now also
+adds the Qwen4Moe entries to `conversion/__init__.py`; without those the
+converter reports "not supported" before it reaches the registered class.
 
 Build the fork on the pod:
 
@@ -69,8 +74,11 @@ load; a Qwen4 Strata port is a separate engine project.
 ## 2. Download the source on the pod only
 
 For a cheap early failure, fetch the smoke slice first. Shards
-`00011`, `00012`, `00031`, `00032`, `00033` (~9 GB) cover layer 0, the
-embedding, the head, MTP and vision.
+`00011`, `00012`, `00013`, `00031`, `00032`, `00033` (**~13.5 GB**, not
+~9 GB) cover a 4-layer text slice (layers 0-3; layer 3 is the first full
+attention layer), the embedding, the head, MTP and vision. A one-layer slice
+crashes the hybrid KV cache because it has no full-attention layer; see
+`PILOT-NOTES.md`.
 
 ```bash
 export Q4SRC="$WORK/models-qwen4/qwen4-35b-fp8"
@@ -78,6 +86,7 @@ hf download Qwen/Qwen4-35B-A3B-FP8 --local-dir "$Q4SRC" \
   --include "*.json" "*.py" "tiktoken.model" "tokenizer-compat/*" \
             "model-00011-of-00033.safetensors" \
             "model-00012-of-00033.safetensors" \
+            "model-00013-of-00033.safetensors" \
             "model-00031-of-00033.safetensors" \
             "model-00032-of-00033.safetensors" \
             "model-00033-of-00033.safetensors"
@@ -99,6 +108,7 @@ cp "$Q4SRC/tokenizer-compat/tokenizer.json"        "$Q4SRC/tokenizer.json"
 cp "$Q4SRC/tokenizer-compat/tokenizer_config.json" "$Q4SRC/tokenizer_config.json"
 cp "$Q4SRC/tokenizer-compat/vocab.json"            "$Q4SRC/vocab.json"
 cp "$Q4SRC/tokenizer-compat/merges.txt"             "$Q4SRC/merges.txt"
+cp "$Q4SRC/tokenizer-compat/chat_template.jinja"    "$Q4SRC/chat_template.jinja"
 ```
 
 `tokenizer-compat/tokenizer.json` is LFS-backed; `hf download` fetches the real
@@ -167,8 +177,12 @@ $SCION_GPU_PYTHON "$WORK/scion-llama.cpp/convert_hf_to_gguf.py" "$Q4SRC" \
 ```
 
 The MTP-only file carries no PLE table. Test `-md` with `llama-server`; if the
-fork's MTP path is incomplete, record it. The fallback is to extend the Scion
-exporter with an in-file MTP block, not to ship a non-ternary converter target.
+fork's MTP path is incomplete, record it. The local slice pilot found it is
+**blocked**: the draft's `n_embd_out` (8192 for hc_count 4) does not match the
+target's `n_embd_nextn` (2048), and after the experimental width fix the server
+still crashes in `llm_graph_input_out_ids::set_input` on the first decode. The
+fallback is to extend the Scion exporter with an in-file MTP block, not to ship
+a non-ternary converter target. See `PILOT-NOTES.md`.
 
 llama.cpp carries the draft tokenizer in the GGUF, so the 3.8 `draft_vocab.bin`
 question does not apply. If Strata is ported later, build a fresh Qwen4 subset;
@@ -249,8 +263,8 @@ Strata serving path.
    prompt set; IDs must match before any score. Also verify EOS: the
    generation config lists `[248046, 248044]`; the server must stop on both.
    The PLE hash uses 248044.
-2. One-layer slice: converter + llama.cpp load + finite logits; MTP and vision
-   load independently.
+2. Four-layer slice (0-3, includes layer 3 full attention): converter +
+   llama.cpp load + finite logits; MTP and vision load independently.
 3. Text-only short prompt + 4k prompt; finite logits, sane output.
 4. Vision: one image + question; confirm the encoder path.
 5. MTP: draft acceptance and identical greedy output vs no-MTP.
@@ -266,12 +280,18 @@ Strata serving path.
 
 Planning is frozen in `DECISIONS.md`. These are pod checks, not open decisions:
 
-- Tokenizer parity on the pod with the official processor, beyond the local
-  100-prompt check.
-- `qwen4-40-layer-label.patch` (display-only) and the one-layer slice.
-- `llama-server -md` path for the MTP-only draft; fallback is the in-file block.
-- 128-wide PLE runtime load; expert type survives as `TQ1_0_G128`.
-- PLE Q2 quality threshold; Q2 is optional, not a release requirement.
+- The local slice pilot passed text, vision and Q6_K repack; see
+  `PILOT-NOTES.md` for the exact results and the code fixes.
+- The 4-layer slice is the smallest text slice that exercises the hybrid KV
+  cache; a 1-layer slice crashes. The slice set is 6 shards (~13.5 GB).
+- Chat template: copy `tokenizer-compat/chat_template.jinja` to the model root
+  before export, or chat mode fails.
+- `llama-server -md` for the MTP-only draft is **blocked** locally; fallback is
+  the in-file MTP block. `qwen4-mtp-width.patch` is experimental and not enough.
+- The GGUF carries only EOS 248046; add a stop for 248044 (generation_config
+  lists both). The PLE hash uses 248044.
+- 128-wide PLE runtime load, official processor parity, expert type survives
+  as `TQ1_0_G128` (local slice passed).
 - The FP8 B0 reference runtime build and whether it fits 32k; 16k fallback for
   both arms if not.
 - Strata Qwen4 port (separate engine project, not a body gate).

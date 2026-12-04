@@ -601,8 +601,9 @@ class Exporter:
             # The gguf-py enum keeps the legacy names; type 143 is TQ1_0_g128
             # (TQ1_0 packing at g128) and type 142 is Q2_0_g128 (Q2_0 codec
             # at g128).  The numeric ids are what the file carries.
-            qt = (gguf.GGMLQuantizationType.PTQ1_0 if kind == "ptq1_0"
-                  else gguf.GGMLQuantizationType.PQ2_0)
+            qt_cls = gguf.GGMLQuantizationType
+            qt = (getattr(qt_cls, "PTQ1_0", qt_cls.TQ1_0_G128) if kind == "ptq1_0"
+                  else getattr(qt_cls, "PQ2_0", qt_cls.Q2_0_G128))
             gguf_key = {"gate": "FFN_GATE_EXP", "up": "FFN_UP_EXP",
                         "down": "FFN_DOWN_EXP"}[proj]
             name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, gguf_key)]
@@ -741,10 +742,13 @@ class Exporter:
         w = writer
         w.add_type(gguf.GGUFType.MODEL)
         w.add_name(f"qwen4exp {L}-layer export prototype ({self.args.experts})")
-        # gguf-py's file-type enum also keeps the legacy names; the numeric
-        # container ids are unchanged (MOSTLY_PTQ1_0/PQ2_0 map to 143/142).
-        ftype = {"ptq1_0": gguf.LlamaFileType.MOSTLY_PTQ1_0,
-                 "pq2_0": gguf.LlamaFileType.MOSTLY_PQ2_0}[self.args.experts]
+        # gguf-py renamed the file-type enum entries; keep the legacy names
+        # when present so the QFN path is unchanged, otherwise use TQ.
+        ftype_cls = gguf.LlamaFileType
+        ftype = {
+            "ptq1_0": getattr(ftype_cls, "MOSTLY_PTQ1_0", ftype_cls.MOSTLY_TQ1_0),
+            "pq2_0": getattr(ftype_cls, "MOSTLY_PQ2_0", ftype_cls.MOSTLY_TQ2_0),
+        }[self.args.experts]
         w.add_file_type(ftype.value if hasattr(ftype, "value") else int(ftype))
         w.add_vocab_size(int(hp["vocab_size"]))
         w.add_context_length(int(hp.get("max_position_embeddings", 262144)))

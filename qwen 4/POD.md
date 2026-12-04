@@ -1,9 +1,9 @@
 # Pod plan — Qwen4-35B-A3B Scion ternary
 
-**Status (2026-12-04): planning frozen; booking deferred to pilot readiness.**
-The `$60` cap is approved. This dossier does not rent or run a pod; the future
-35B project owns the booking and execution. See `DECISIONS.md` for the frozen
-decision record.
+**Status (2026-12-04): planning frozen; `$9` pilot authorized; full booking
+deferred.** The `$60` full-lane cap is approved. This dossier does not rent a
+pod by itself; the pilot booking is authorized within `$9`. See `DECISIONS.md`
+and `PILOT-NOTES.md`.
 
 ## Why a pod
 
@@ -20,21 +20,22 @@ envelope below is the booking constraint.
 
 | resource | minimum | target |
 |---|---|---|
-| GPU | 24 GB (PLE/vision offload) | **L40S 48 GB**; A100 80 GB fallback |
+| GPU | 24 GB (PLE/vision offload) | **A40 48 GB** for the pilot; L40S 48 GB for the FP8 B0 lane |
 | host RAM | 64 GB | **96 GB** |
-| disk | 150 GB | **250 GB** |
+| disk | 150 GB | **50 GB pilot**; 250 GB full |
 | CPU | 16 vCPU | 32 vCPU |
 | network | enough for 60 GB | same |
 
-**Default candidate:** RunPod Secure Cloud, one L40S 48 GB, 96 GB RAM, 32 vCPU,
-250 GB volume disk. The L40S has native FP8, so B0 can run on the same pod.
+**Pilot default:** RunPod Secure Cloud, one **A40 48 GB** (~$0.59/h), 64-96 GB
+RAM, 32 vCPU, 50 GB volume disk. The A40 is enough for the slice, CUDA build,
+MTP/vision load and the text/vision server paths. A6000 48 GB (~$0.69/h) is the
+fallback.
 
-**Fallback:** A100 80 GB if L40S stock is missing. At ~$1.64/h the 40 h soft
-window does not fit `$60`; shorten the window to the rate formula below or
-negotiate a lower rate.
+**Full lane:** L40S 48 GB for native FP8 B0; A100 80 GB fallback. A40/A6000
+are not the FP8 baseline card. At ~$1.09/h L40S, 40 h is ~$45; at A100
+~$1.64/h the window is ~34 h.
 
-**A6000 48 GB:** only if a weight-only FP8 vLLM/SGLang path is verified on the
-pod. It is cheaper (~$0.59/h) but not the default because B0 is FP8.
+**A6000 48 GB:** slice-only fallback; not the default FP8 card.
 
 **Region:** stock-driven at booking; prefer US-KS-2, US-WA-1 or US-MD-1. A
 volume disk has no network-volume data-center constraint.
@@ -44,13 +45,13 @@ volume disk has no network-volume data-center constraint.
 | field | value |
 |---|---|
 | provider | **deferred to booking**; RunPod Secure is the default account/runbook |
-| GPU / VRAM | **L40S 48 GB preferred**; A100 80 GB fallback; A6000 only with verified FP8 |
-| region | stock-driven; prefer US-KS-2 / US-WA-1 / US-MD-1 |
-| rate | target **≤$1.25/h**; hard all-in `$60` |
-| max hours | **40 h soft max**; whichever of 40 h or `$60` comes first |
-| budget cap | **$60 all-in, approved 2026-12-04** |
+| GPU / VRAM | **A40 48 GB pilot default**; A6000 fallback; L40S for the FP8 full lane; A100 80 GB fallback |
+| region | stock-driven; prefer CA-MTL-1 / EU-SE-1 for A40, US-MO-1 for L40S |
+| rate | target **≤$0.70/h** for the pilot; full lane ≤$1.25/h; hard all-in `$60` |
+| max hours | **40 h soft max** full lane; **6 h max** for the $9 pilot |
+| budget cap | `$60` full lane; **$9 pilot sub-cap** (approved 2026-12-04) |
 | SSH/API key owner | user (account owner); `RUNPOD_API_KEY` from the environment, never written to the repo or logs |
-| disk | 250 GB comfortable / 150 GB minimum |
+| disk | 50 GB pilot; 250 GB full |
 | host RAM | 96 GB comfortable / 64 GB minimum |
 
 The actual booking is a separate written go. The `$60` cap is approved; the
@@ -58,9 +59,11 @@ provider/GPU/region/rate are not yet selected.
 
 ## Budget
 
-**Approved cap: `$60` all-in.** The workload is roughly 20–40 h. The cap
-assumes no separate egress charge; verify the provider's network/volume billing
-at booking.
+**Approved cap: `$60` all-in** for the full lane, with a **`$9` pilot
+sub-cap** (the existing Runpod balance). The pilot is A40 `$0.59/h`; 6 h plus
+a 50 GB disk is about `$3.6`. The full lane is 20–40 h. The cap assumes no
+separate egress charge; verify the provider's network/volume billing at
+booking.
 
 Use this booking rule:
 
@@ -74,7 +77,8 @@ At `$1.25/h`, 40 h is about `$51`. At A100 `$1.64/h`, the window is ~34 h.
 
 **Stop rules:**
 
-- `$54` spent or 36 h elapsed → pause and review; do not auto-continue.
+- **Pilot:** stop at `$7` or 5 h; delete the pod by `$8`; copy artifacts first.
+- Full lane: `$54` spent or 36 h elapsed → pause and review; do not auto-continue.
 - `$60` or 40 h → stop, copy artifacts, terminate the pod.
 - The confirm set may finish partially; report partial results rather than
   lowering N.
@@ -86,14 +90,19 @@ At `$1.25/h`, 40 h is about `$51`. At A100 `$1.64/h`, the window is ~34 h.
    writing. Nothing is rented before this.
 1. **Setup** — create a pod venv with torch for the pod GPU (CUDA on
    L40S/A100; ROCm only if a 7900 XT pod is chosen). Clone `scion-llama.cpp`
-   `analysis/ppl-stream`, apply `qwen4moe-converter.patch` and
-   `qwen4-40-layer-label.patch`; build `llama-quantize`, `llama-cli`,
+   `analysis/ppl-stream`, apply `qwen4moe-converter.patch`,
+   `qwen4-40-layer-label.patch` and `qwen4-quantize-private-types.patch`;
+   build `llama-quantize`, `llama-cli`,
    `llama-server`, `llama-mtmd-cli`; pin `transformers 5.26.0.dev0` for native
    `AutoModel` (the shared proxy/compact path has a config fallback); stage the
    compat tokenizer at the model root.
-2. **Slice (pilot/dry-run)** — download shards `00011`, `00012`, `00031`,
-   `00032`, `00033` (~9 GB) plus config/index/tokenizer. Use the fork's
-   `slice-model` skill to build a one-layer index, then convert the text slice,
+2. **Slice (pilot/dry-run)** — download shards `00011`, `00012`, `00013`,
+   `00031`, `00032`, `00033` (~13.5 GB) plus config/index/tokenizer. Build a
+   **four-layer** text slice (0-3; layer 3 is the first full attention layer)
+   and keep all MTP/vision tensors; a one-layer slice crashes the hybrid KV
+   cache. Drop `.ple.` tensors for `--ple none`. Use the adapted
+   `qwen 4/scripts/make_slice_index.py`; do not use the generic slice skill
+   blindly (it truncates the 27-block vision tower). Convert the text slice,
    MTP draft and mmproj; load them in llama.cpp. This is the cheap gate before
    the remaining 51 GB and the pilot/dry-run that must pass before the full
    download.
@@ -118,12 +127,13 @@ not schedule it before the body is stable.
 
 ## Approval gates
 
-- **Budget cap:** `$60` approved 2026-12-04.
-- **Booking:** written go required; provider/GPU/region/rate are deferred to
-  pilot readiness.
-- **Slice download:** part of the booking approval.
-- **Full 51 GB download:** second checkpoint after the slice passes.
-- **Full export/quant sweep:** follows a passing slice, inside the `$60` cap.
+- **Budget cap:** `$60` full lane approved; `$9` pilot sub-cap approved.
+- **Pilot booking:** authorized within `$9` (A40, 6 h, stop at `$7`).
+- **Full booking:** written go required; provider/GPU/region/rate deferred to
+  full-lane readiness.
+- **Pilot slice download:** part of the pilot approval (6 shards, ~13.5 GB).
+- **Full 60.2 GB download:** second checkpoint after the pilot passes.
+- **Full export/quant sweep:** follows a passing pilot, inside the `$60` cap.
 - **Training corrections or a loop adapter:** separate approval, not in the
   `$60`.
 - **Strata Qwen4 port:** separate engine decision.

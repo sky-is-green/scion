@@ -44,12 +44,16 @@ new owner decision.
 
 - Which vLLM/SGLang build loads Qwen4 FP8; pin it.
 - Does B0 fit 32k on the L40S, or is the 16k fallback needed?
-- Does the 128-wide PLE table load at full size?
-- Does `llama-server -md` accept the MTP-only draft, or is the in-file block
-  needed?
-- Does `llama-mtmd-cli` handle the Qwen3-VL mmproj and image token 248056?
-- Does the expert type survive as `TQ1_0_G128` after repack?
+- Does the 128-wide PLE table load at full size? (Not in the 6-shard slice.)
+- Does the CUDA build pass the 4-layer text slice and the 4-layer server?
+- Does `llama-server -md` accept the MTP-only draft? **Blocked locally**; plan
+  the in-file fallback.
+- Does `llama-mtmd-cli --jinja` handle the Qwen3-VL mmproj and image token
+  248056? (Local pass; CUDA repeat.)
+- Does the expert type survive as `TQ1_0_G128` after repack? (Local Q6_K pass;
+  CUDA repeat.)
 - Does the 40-layer label patch apply and display correctly?
-- Do the official processor and the compat BPE agree on the pod, including EOS?
+- Do the official processor and the compat BPE agree on the pod, including
+  EOS 248046/248044?
 - What is the measured one-step loop fit on the local box? (Loop phase,
   separate approval.)

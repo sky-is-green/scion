@@ -1,0 +1,18 @@
+diff --git a/ggml/src/ggml-quants.c b/ggml/src/ggml-quants.c
+index 17a94e5fa..2a92c0695 100644
+--- a/ggml/src/ggml-quants.c
++++ b/ggml/src/ggml-quants.c
+@@ -5654,6 +5654,13 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
+         case GGML_TYPE_I64:
+             // nothing to validate
+             break;
++        // Scion private containers: their row codecs live below; the
++        // quantizer copy path must accept them as-is.
++        case GGML_TYPE_Q2_0_G128:
++        case GGML_TYPE_TQ1_0_G128:
++        case GGML_TYPE_Q4X160:
++        case GGML_TYPE_Q4_0_G128:
++            break;
+         default:
+             {
+                 fprintf(stderr, "%s: invalid type %d\n", __func__, type);

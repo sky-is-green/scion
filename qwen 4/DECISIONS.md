@@ -15,21 +15,21 @@ head.
 | # | decision | value | notes |
 |---|---|---|---|
 | D1 | Runtime | Scion `scion-llama.cpp` fork, `analysis/ppl-stream` + the two patches | unchanged from the 2026-12-04 decision |
-| D2 | Pod | Default candidate: RunPod Secure **L40S 48 GB**; **A100 80 GB** fallback; 96 GB host RAM, 250 GB disk | final provider/GPU/region/rate at booking; A6000 48 GB only if a weight-only FP8 path is verified |
+| D2 | Pod | Pilot default: **A40 48 GB** (cheapest, ~$0.59/h) or A6000 48 GB; full lane **L40S 48 GB** for FP8 B0, A100 80 GB fallback; 96 GB host RAM, 50 GB pilot disk / 250 GB full disk | final provider/GPU/region/rate at booking; A40/A6000 are slice-only, not the FP8 reference card |
 | D3 | Budget | **$60 all-in hard cap**, 40 h soft max | stop at $54 or 36 h for review; terminate by $60; rate must satisfy `rate × hours + disk + egress ≤ $60`; verify provider billing |
-| D4 | Baseline | **B0 = FP8 source in vLLM/SGLang on the same pod** | 32k if it fits; otherwise 16k for **both** arms, pre-registered; B1 BF16 only if B0 is unavailable |
+| D4 | Baseline | **B0 = FP8 source in vLLM/SGLang on the same pod** | L40S/A100 for native FP8; 32k if it fits, otherwise 16k for **both** arms, pre-registered; B1 BF16 only if B0 is unavailable |
 | D5 | Eval sets | **screen 90** (30/family) and **confirm 300** (100/family) | screen = existing `items_r2`; confirm = fresh `qwen4-hard-v1`, frozen before the sweep; official sets conditional; confirm cap 32k, or 16k if B0 cannot fit 32k |
 | D6 | Tolerance | confirm-set drop **≤3 pp** and 95% CI upper bound **≤5 pp**; PPL/KLD ≤5% relative; vision ≤3 pp/5 pp CI; MTP ≤3 pp vs the F16 arm | 300 items resolves ~3–4 pp, not 2 pp; a 2 pp claim needs ~1,000 paired items and a separate budget |
-| D7 | Body sweep | Q8_0 → Q6_K → Q5_K_M → Q4_K_M; screen each on 90; confirm the smallest passing body | stop descending at the first screen failure; at most two confirm runs |
+| D7 | Body sweep | Q8_0 → Q6_K → Q5_K_M → Q4_K_M; screen each on 90; confirm the smallest passing body | stop descending at the first screen failure; at most two confirm runs; the quantize private-type patch is required |
 | D8 | PLE | Q4_0 default; Q2 only as an optional size experiment after Q4_0 passes | Q2 not required for Q4-G3; ship Q4_0 unless a measured trade is within the same tolerance |
 | D9 | Vision | F16 mmproj only; 150-item frozen set (50 OCR, 50 chart, 50 real-image) | fallback reference is F16 body + the same mmproj in llama.cpp |
-| D10 | MTP | converter `--mtp` draft; 100-prompt acceptance + 50-prompt identity | fallback reference is F16 body + the same draft; no regression >3 pp |
-| D11 | EOS | stop on `[248046, 248044]`; the PLE hash uses `248044` | verify on the slice and again before scoring |
-| D12 | Tokenizer | stage `tokenizer-compat/`; 100-prompt official parity, 0 mismatches | gate before scoring; repeat after the full download |
+| D10 | MTP | converter `--mtp` draft; 100-prompt acceptance + 50-prompt identity | **`-md` is blocked locally**; fallback is the in-file MTP block; the experimental width patch is not sufficient |
+| D11 | EOS | stop on `[248046, 248044]`; the PLE hash uses `248044` | the GGUF currently carries only 248046; add a stop for 248044 |
+| D12 | Tokenizer | stage `tokenizer-compat/` including `chat_template.jinja`; 100-prompt official parity, 0 mismatches | without the template, chat/vision CLI fails; repeat parity after the full download |
 | D13 | 40-layer label | apply `qwen4-40-layer-label.patch` | display-only; verify on the slice |
 | D14 | Loop | separate written approval; not in the `$60`; no loop training in this lane | unchanged |
 | D15 | Strata | no Qwen4 port in this lane; not a body gate | unchanged |
-| D16 | Booking | **deferred to pilot/dry-run readiness**; provider/GPU/region/rate decided then | stock check + written go at booking; the `$60` cap does not expire |
+| D16 | Booking | **pilot authorized within the `$9` sub-cap**; full booking deferred to full-lane readiness | stock check + written go for the full lane; pilot A40, 6 h, stop at `$7` |
 
 ## Why the tolerance changed from 2 pp
 
@@ -61,6 +61,21 @@ A 2 pp claim is not made from this window. If it is needed later, add a
 The screen is allowed to use the `items_r2` pool because it is a screen, not the
 release gate. The confirm set must be fresh and disjoint from the screen, the
 official sets and any training data.
+
+## Local pilot findings
+
+`PILOT-NOTES.md` records the 2026-12-04 local slice dry-run. The important
+changes to the execution plan:
+
+- the gate slice is 6 shards (~13.5 GB), not 5 (~9 GB);
+- the text slice is **4 layers** (0-3), not 1; a 1-layer slice crashes the
+  hybrid KV cache;
+- the generic `slice-model` skill truncates the 27-block vision tower; use
+  `scripts/make_slice_index.py`;
+- `tokenizer-compat/chat_template.jinja` must be copied to the model root;
+- `llama-server -md` for the MTP draft is blocked; the fallback is an in-file
+  MTP block;
+- the GGUF carries only EOS 248046; add 248044.
 
 ## Set construction (`qwen4-hard-v1`)
 
@@ -102,8 +117,10 @@ layout, manifest fields and freeze checklist.
 
 ## Approval record
 
-- **Budget:** `$60` cap approved by the owner on 2026-12-04.
-- **Booking:** deferred by the owner to pilot/dry-run readiness; not yet
-  approved.
-- **Download:** not approved; the slice is the first execution gate.
+- **Budget:** `$60` full-lane cap approved by the owner on 2026-12-04.
+- **Pilot:** `$9` sub-cap approved (existing Runpod balance); A40, 6 h max,
+  stop at `$7`. The pilot booking is authorized within that sub-cap.
+- **Full booking:** deferred to pilot readiness; not yet approved.
+- **Download:** the 6-shard/13.5 GB pilot slice is approved; the full 60.2 GB
+  is not.
 - **Training:** not approved; separate phase.

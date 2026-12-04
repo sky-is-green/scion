@@ -49,8 +49,11 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - Tokenizer: `tokenizer-compat/` is a standard BPE; a local 100-prompt check
   produced identical IDs to the reference `Qwen4Tokenizer`, including special
   tokens and a chat-template prompt.
-- Slice shard set for the cheap gate: `00011`, `00012`, `00031`, `00032`,
-  `00033` (~9 GB) covers layer 0, embed, head, MTP and vision.
+- Slice shard set for the cheap gate: `00011`, `00012`, `00013`, `00031`,
+  `00032`, `00033` (~13.5 GB) covers a 4-layer text slice (0-3, includes
+  layer 3 full attention), embed, head, MTP and vision. A 1-layer slice
+  crashes the hybrid KV cache; see `PILOT-NOTES.md`.
+- Local slice pilot passed text, vision and Q6_K repack; MTP `-md` is blocked.
 - Local loop wiring test passes (`tests/test_qwen4_loop_tiny.py`): synthetic
   4-layer Qwen4 model, T=1 bit-exact, T=2 forward/backward, adapter-only grads.
   CPU/random weights, not a quality result.
@@ -64,9 +67,10 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - No pod; no 60 GB download; no export run.
 - `qwen4-hard-v1` confirm set, vision set and MTP set are not built/frozen yet.
 - Tokenizer parity on the pod with the official processor is still unconfirmed.
-- `qwen4exp.cpp` `case 40` label and the one-layer slice are untested.
-- 128-wide PLE runtime load; expert-type survival; vision image test.
-- `llama-server -md` for the Qwen4 MTP draft is unconfirmed.
+- `qwen4exp.cpp` `case 40` label and the 4-layer slice are untested on CUDA.
+- `llama-server -md` for the Qwen4 MTP draft is **blocked locally**; fallback
+  is the in-file MTP block.
+- 128-wide PLE runtime load; expert-type survival (local Q6_K repack passed).
 - Strata Qwen4 support is not started; it is a separate engine project.
 - Loop adapter core/T/data and runtime route are a scope proposal, not a plan
   to execute.
@@ -74,20 +78,23 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 ## First five actions for the 35B project
 
 1. Build and freeze `qwen4-hard-v1`, the 150-item vision set and the MTP
-   acceptance set. Optionally run a local synthetic one-layer dry-run.
+   acceptance set. The local 4-layer slice dry-run is done; see
+   `PILOT-NOTES.md`.
 2. When pilot-ready, verify stock/rate against the `$60` formula, approve the
    booking in writing, create a pod venv with torch for the pod GPU; clone
    `scion-llama.cpp` `analysis/ppl-stream` and apply
-   `qwen4moe-converter.patch` and `qwen4-40-layer-label.patch`; build
-   `llama-quantize`, `llama-cli`, `llama-server`, `llama-mtmd-cli`; pin
-   `transformers 5.26.0.dev0` for native `AutoModel` (the shared proxy has a
-   config fallback).
-3. Stage `tokenizer-compat/` and fetch the 5-shard slice; convert a one-layer
-   text slice, MTP draft and mmproj; load them in llama.cpp.
+   `qwen4moe-converter.patch`, `qwen4-40-layer-label.patch` and
+   `qwen4-quantize-private-types.patch`; build `llama-quantize`, `llama-cli`,
+   `llama-server`, `llama-mtmd-cli`; pin `transformers==5.26.0` (stable
+   supports `qwen4_moe`) and `huggingface_hub>=2.4` for native `AutoModel`.
+3. Stage `tokenizer-compat/` (including `chat_template.jinja`) and fetch the
+   6-shard slice; build a 4-layer text slice, MTP draft and mmproj; load them
+   in llama.cpp.
 4. Run the ternary text+PLE export; verify 40 blocks, 256 experts, PLE layer 1,
    128-wide rows and geometry; then the F16 mmproj.
-5. Resolve the MTP `-md` path and test vision+MTP independently before the body
-   sweep; then screen body/PLE on 90 and confirm the final body on 300.
+5. Resolve the MTP `-md` path or plan the in-file MTP fallback; test
+   vision+MTP independently before the body sweep; then screen body/PLE on 90
+   and confirm the final body on 300.
 
 ## Boundaries
 
