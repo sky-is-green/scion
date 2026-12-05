@@ -82,6 +82,10 @@ p = snapshot_download("Qwen/Qwen4-35B-A3B-FP8",
                       token=os.environ.get("HF_TOKEN"))
 print("downloaded", p)
 PY
+    # the exporter reads $SRC/shards/<name>; snapshot_download writes the
+    # shards at the source root
+    ( cd "$SRC" && mkdir -p shards && \
+      for f in model-*.safetensors; do ln -sf "../$f" "shards/$f"; done )
     ls "$SRC"/*.safetensors | wc -l
     du -sh "$SRC"
     spend
