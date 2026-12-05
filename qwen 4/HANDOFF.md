@@ -45,7 +45,7 @@ pilot/dry-run readiness. This is not a download or rent authorization.
   `qwen 4/patches/qwen4moe-converter.patch`.
 - MTP route: the Scion exporter now supports `--mtp` in-file MTP blocks.
   The separate converter draft remains a fallback but its `-md` path is
-  blocked; the in-file engine path still needs `embd_state` work.
+  blocked; the in-file engine path still needs the MTP-head `result_norm` width fix.
 - Tokenizer: `tokenizer-compat/` is a standard BPE; a local 100-prompt check
   produced identical IDs to the reference `Qwen4Tokenizer`, including special
   tokens and a chat-template prompt.
@@ -71,7 +71,7 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - Tokenizer parity on the pod with the official processor is still unconfirmed.
 - `qwen4exp.cpp` `case 40` label and the 4-layer slice are untested on CUDA.
 - `llama-server -md` is **blocked on CPU and CUDA**; the in-file exporter is
-  ready, but the engine still needs the `embd_state` fix.
+  ready, but the engine still needs the `result_norm` width fix.
 - 128-wide PLE runtime load; expert-type survival (local Q6_K repack passed).
 - Strata Qwen4 support is not started; it is a separate engine project.
 - Loop adapter core/T/data and runtime route are a scope proposal, not a plan
@@ -95,7 +95,7 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 4. Run the ternary text+PLE export with `--mtp`; verify 41 blocks (40 + MTP),
    256 experts, PLE layer 1, 128-wide rows, `nextn_predict_layers=1` and the
    geometry; then the F16 mmproj.
-5. Fix the engine in-file MTP `embd_state` path; test vision+MTP independently
+5. Fix the engine MTP-head `result_norm` width; test vision+MTP independently
    before the body sweep; then screen body/PLE on 90 and confirm the final body
    on 300.
 

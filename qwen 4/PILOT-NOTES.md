@@ -162,15 +162,17 @@ Validation on the 4-layer slice:
 
 The llama.cpp in-file MTP path is still blocked, but the failure moved:
 
-- after the `build_inp_out_ids` zero-output fix, the server loads and the
-  first draft decode reaches `llm_graph_input_embd_h::set_input`;
-- it asserts `ubatch->embd_state` is set. Root cause: when the draft context
-  shares the target context (`is_mem_shared`, as the in-file MTP path does),
-  `common_speculative_impl_draft_mtp::process()` skips the batch/h-state setup
-  that the qwen4exp `graph_mtp` requires. Gemma4-style shared MTP does not need
-  it, Qwen4 does.
-- Next engine fix: populate `h`/`embd_state` for the qwen4exp in-file draft, or
-  avoid `is_mem_shared` for this architecture. The exporter side is ready.
+- the `build_inp_out_ids` zero-output crash is fixed;
+- the target `n_embd_nextn` was corrected from 2048 to the hc-wide 8192
+  (`n_embd_out`); this gets past the `embd_state` assertion;
+- the next draft decode now copies `result_norm` with `n_embd_out` 8192 while
+  the tensor is only 2048-wide (13 x 2048 f32 = 106,496 bytes vs 425,984
+  requested). This is an MTP-head output-width mismatch in
+  `llama_context::decode`; the draft `t_embd` is 2048-wide, the context uses
+  the hc-wide `n_embd_out`.
+- Next engine fix: make the MTP draft context copy `t_embd` at `n_embd`
+  (2048), or emit a 2048-wide `result_norm` from `graph_mtp`. The exporter side
+  is ready.
 
 ## Consequences for the pod pilot
 
