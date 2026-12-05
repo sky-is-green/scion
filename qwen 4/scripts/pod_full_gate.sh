@@ -86,6 +86,11 @@ PY
     # shards at the source root
     ( cd "$SRC" && mkdir -p shards && \
       for f in model-*.safetensors; do ln -sf "../$f" "shards/$f"; done )
+    # the exporter expects vocab.json/merges.txt at the model root; the HF
+    # repo keeps them under tokenizer-compat/
+    ( cd "$SRC" && cp tokenizer-compat/vocab.json tokenizer-compat/merges.txt \
+        tokenizer-compat/tokenizer.json tokenizer-compat/tokenizer_config.json \
+        tokenizer-compat/chat_template.jinja . )
     ls "$SRC"/*.safetensors | wc -l
     du -sh "$SRC"
     spend
