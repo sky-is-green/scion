@@ -96,7 +96,10 @@ full lane. The goal is to test the pod-only unknowns, not to run the sweep.
    the network allows).
 3. Full export: 40 layers, `--experts ptq1_0 --body f16 --ple q4_0 --mtp`
    (`~2-3 h`). Verify 41 blocks, 6 `nextn` tensors, PLE KV and a finite
-   quantize/load.
+   quantize/load. The gate observed the exporter CPU-bound at ~13.5 cores:
+   40 layers x 256 experts x 3 projections = 30,720 Lloyd + `PTQ1_0` encodes,
+   ~1 MB/s of spool output. Plan ~3 h; parallelising the expert loop is the
+   first speedup for a repeat run.
 4. Load the full GGUF in `llama-server` at 4k; check text coherence and peak
    VRAM (`~15 min`).
 5. MTP acceptance on `mtp100` (`~15 min`): draft acceptance, accepted tokens
