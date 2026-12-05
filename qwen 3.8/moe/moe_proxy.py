@@ -56,13 +56,14 @@ def _lloyd_scale(g: torch.Tensor, mean: torch.Tensor) -> torch.Tensor:
     """
     best_a = mean.clone()
     best_obj = torch.full_like(mean, -1.0)
+    gabs = g.abs()  # invariant across the 32 iterations
     for init in (0.5, 0.7, 0.9, 1.1):
         a = init * mean
         s1 = torch.zeros_like(mean)
         sw = torch.zeros_like(mean)
         for _ in range(8):
-            mask = g.abs() > 0.5 * a.unsqueeze(-1)
-            s1 = (g.abs() * mask).sum(-1)
+            mask = gabs > 0.5 * a.unsqueeze(-1)
+            s1 = (gabs * mask).sum(-1)
             sw = mask.sum(-1).float()
             a = torch.where(sw > 0, s1 / sw, torch.zeros_like(a))
         obj = torch.where(sw > 0, s1 * s1 / sw.clamp_min(1e-9), torch.zeros_like(s1))

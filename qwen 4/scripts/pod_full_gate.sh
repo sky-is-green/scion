@@ -96,6 +96,13 @@ PY
     spend
 }
 
+stage_bench() {
+    export PYTHONPATH="$FORK/gguf-py:$SCION/qwen 3.8/moe:${PYTHONPATH:-}"
+    "$PY" "$SCION/qwen 3.8/moe/bench_expert_encode.py" \
+        --model-dir "$SRC" --experts 8 2>&1 | tee "$LOG/bench.log"
+    spend
+}
+
 stage_export() {
     cd "$SCION/qwen 3.8"
     export QWEN4EXP_GGUF_PY="$FORK/gguf-py"
@@ -104,7 +111,8 @@ stage_export() {
     export PYTHONPATH="$FORK/gguf-py:${PYTHONPATH:-}"
     timeout 14400 "$PY" moe/qwen4exp_export.py \
         --model-dir "$SRC" --layers 40 --experts ptq1_0 \
-        --body f16 --ple q4_0 --mtp --out "$OUT" 2>&1 | tee "$LOG/export.log"
+        --body f16 --ple q4_0 --mtp --experts-device auto \
+        --out "$OUT" 2>&1 | tee "$LOG/export.log"
     ls -lh "$OUT"
     spend
 }
@@ -192,15 +200,18 @@ for it in prompts:
     with urllib.request.urlopen(req, timeout=300) as r:
         d = json.load(r)
     rows.append({"id": it["id"], "timings": d.get("timings", {}),
+                 "usage": d.get("usage", {}),
                  "text": d["choices"][0]["message"].get("content", "")[:200]})
 wall = time.time() - t0
 gen = sum(r["timings"].get("predicted_n", 0) for r in rows)
+gen_tokens = sum(r["usage"].get("completion_tokens", 0) for r in rows)
 draft = sum(r["timings"].get("draft_n", 0) for r in rows)
 accepted = sum(r["timings"].get("draft_n_accepted", 0) for r in rows)
 summary = {"n_prompts": len(rows), "wall_s": wall,
+           "completion_tokens": gen_tokens,
            "predicted_n": gen, "draft_n": draft, "accepted": accepted,
            "acceptance": accepted / draft if draft else None,
-           "tok_s": gen / wall if wall else None}
+           "tok_s": gen_tokens / wall if wall else None}
 json.dump({"summary": summary, "rows": rows}, open(out, "w"), indent=1)
 print(json.dumps(summary, indent=2))
 PY
@@ -235,7 +246,7 @@ print(it["prompt"].replace("\n"," "))
 PY
 )
     "$BIN/llama-mtmd-cli" -m "$OUT" -mm "$MMPROJ" --image "$img" \
-        -p "$prompt" -n 32 -c 2048 -ngl 99 --jinja 2>&1 | tee "$LOG/vision.log"
+        -p "$prompt" -n 32 -c 8192 -ngl 99 --jinja 2>&1 | tee "$LOG/vision.log"
     spend
 }
 
@@ -267,6 +278,7 @@ stage_b0() {
 case "$stage" in
     setup) stage_setup ;;
     download) stage_download ;;
+    bench) stage_bench ;;
     export) stage_export ;;
     verify) stage_verify ;;
     mmproj) stage_mmproj ;;

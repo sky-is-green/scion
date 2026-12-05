@@ -206,6 +206,7 @@ class Exporter:
         self.tmap = TensorNameMap(gguf.MODEL_ARCH.QWEN4EXP, args.layers)
         self.stats = {"read_s": 0.0, "dequant_s": 0.0, "quant_s": 0.0,
                       "write_s": 0.0, "in_bytes": 0, "out_bytes": 0}
+        self.experts_device = self._pick_experts_device()
         # linear-attention geometry (HF config names).
         self.nk = int(self.hp["linear_num_key_heads"])
         self.nv = int(self.hp["linear_num_value_heads"])
@@ -248,6 +249,22 @@ class Exporter:
             h = safe_open(self.shard_dir / shard, framework="pt", device="cpu")
             self.handles[shard] = h
         return h
+
+    def _pick_experts_device(self) -> torch.device:
+        """Device for the expert dequant/ternary encode.
+
+        The expert encode is ~93% of the full export and is embarrassingly
+        parallel; the pod's idle GPU finishes it in minutes instead of hours.
+        ``auto`` uses CUDA/ROCm when present and falls back to CPU.
+        """
+        want = getattr(self.args, "experts_device", "auto")
+        if want == "auto":
+            want = "cuda" if torch.cuda.is_available() else "cpu"
+        if want == "cuda" and not torch.cuda.is_available():
+            raise SystemExit("--experts-device cuda: torch.cuda is not available")
+        dev = torch.device(want)
+        print(f"expert encode device: {dev}", flush=True)
+        return dev
 
     def read_hf_chunked(self, key: str, rows: int = 32768) -> torch.Tensor:
         """Read one HF tensor dequantized, in row chunks (bounded RAM).
@@ -630,24 +647,22 @@ class Exporter:
             block = il
         n_exp = int(self.hp["num_experts"])
         kind = self.args.experts
+        dev = self.experts_device
+        use_dev = dev.type != "cpu"
         bufs = {"gate": [], "up": [], "down": []}
         t_exp = 0.0
+
+        def _expert(key: str) -> torch.Tensor:
+            w = self._handle(self.weight_map[key]).get_tensor(key)
+            si = self._handle(self.weight_map[key + "_scale_inv"]).get_tensor(key + "_scale_inv")
+            if use_dev:
+                w, si = w.to(dev), si.to(dev)
+            return _dq(w, si)
+
         for e in range(n_exp):
-            gn = f"{prefix}{e}.gate_proj.weight"
-            h = self._handle(self.weight_map[gn])
-            g = _dq(h.get_tensor(gn),
-                    self._handle(self.weight_map[gn + "_scale_inv"])
-                    .get_tensor(gn + "_scale_inv"))
-            un = f"{prefix}{e}.up_proj.weight"
-            h = self._handle(self.weight_map[un])
-            u = _dq(h.get_tensor(un),
-                    self._handle(self.weight_map[un + "_scale_inv"])
-                    .get_tensor(un + "_scale_inv"))
-            dn = f"{prefix}{e}.down_proj.weight"
-            h = self._handle(self.weight_map[dn])
-            d = _dq(h.get_tensor(dn),
-                    self._handle(self.weight_map[dn + "_scale_inv"])
-                    .get_tensor(dn + "_scale_inv"))
+            g = _expert(f"{prefix}{e}.gate_proj.weight")
+            u = _expert(f"{prefix}{e}.up_proj.weight")
+            d = _expert(f"{prefix}{e}.down_proj.weight")
             self.stats["in_bytes"] += (g.numel() + u.numel() + d.numel())
             for proj, mat in (("gate", g), ("up", u), ("down", d)):
                 t0 = time.time()
@@ -662,7 +677,7 @@ class Exporter:
                         [d8, codes.reshape(*codes.shape[:-1], 32)],
                         dim=-1)
                 t_exp += time.time() - t0
-                bufs[proj].append(raw.numpy())
+                bufs[proj].append(raw.cpu().numpy() if use_dev else raw.numpy())
                 del codes, scales, raw
             del g, u, d
         self.stats["quant_s"] += t_exp
@@ -1059,6 +1074,11 @@ def main():
                          "router (exact numeric merge)")
     ap.add_argument("--adapter-recipe", default="",
                     help="provenance string written to adapter.recipe")
+    ap.add_argument("--experts-device", choices=["auto", "cpu", "cuda"],
+                    default="auto",
+                    help="device for the expert dequant/Lloyd/PTQ1_0 encode; "
+                         "auto uses CUDA/ROCm when available (the encode is "
+                         "~93%% of the full export)")
     ap.add_argument("--use-temp-file", action="store_true",
                     help="spool tensor data to a spooled temp file (TMPDIR) "
                          "instead of holding it in RAM; required past ~40 "
