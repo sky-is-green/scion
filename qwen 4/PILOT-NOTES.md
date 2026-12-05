@@ -75,11 +75,11 @@ load/convert/serve path, not quality.
    `n_embd_out` (8192 for hc_count 4) with the target's `n_embd_nextn` (2048).
    Changing the draft read to `llama_model_n_embd_nextn()` gets past the
    assert.
-7. **MTP still blocked.** After the width fix, the server reaches the first
-   decode and crashes in `llm_graph_input_out_ids::set_input` with a null
-   buffer. The MTP-only file has `block_count 5` but only block 4 tensors.
-   Treat `-md` as unverified; the fallback is an in-file MTP block in the
-   Scion exporter, which is a code extension.
+7. **MTP (resolved 2026-12-05).** After the width fix, the server reached the
+   first decode and crashed in `llm_graph_input_out_ids::set_input` with a
+   null buffer. The MTP-only file has `block_count 5` but only block 4
+   tensors. `-md` was unverified at that point; the in-file exporter fixed the
+   route. See the "Engine MTP fixes" section below for the final fix list.
 8. **EOS.** The GGUF carries only `tokenizer.ggml.eos_token_id = 248046`.
    `generation_config.json` lists `[248046, 248044]`; the server must also
    stop on 248044. This needs a GGUF `eos_token_ids` array or a server stop
@@ -160,26 +160,37 @@ Validation on the 4-layer slice:
   output (`slice-4l-conv.gguf`) exactly.
 - The exporter still passes the 4-layer text and Q6_K tests.
 
-The llama.cpp in-file MTP path is still blocked, but the failure moved:
+The llama.cpp MTP path now works end-to-end. The fixes, in order:
 
-- the `build_inp_out_ids` zero-output crash is fixed;
-- the target `n_embd_nextn` was corrected from 2048 to the hc-wide 8192
-  (`n_embd_out`); this gets past the `embd_state` assertion;
-- the next copy used `n_embd_nextn` 8192 on a 2048-wide `result_norm`
-  (13 x 2048 f32 = 106,496 bytes vs 425,984 requested); making the copy use
-  the tensor width gets past it;
-- the next decode now hits `llm_graph_input_out_ids::set_input` with a null
-  `out_ids` buffer on the third draft decode (8 output rows). This is a graph
-  reuse/allocation issue for the MTP draft, not the exporter.
-- Next engine fix: inspect the draft graph cache/reuse around `out_ids`; the
-  zero-output guard is not enough. The exporter side is ready.
+- `build_inp_out_ids` returns null for zero-output ubatches, and
+  `llm_graph_input_out_ids::set_input` tolerates an input the graph did not
+  use (no backend buffer), matching the prism branch's earlier fix;
+- the target `n_embd_nextn` is the hc-wide 8192 (`n_embd_out`), not 2048;
+- the trunk `h_nextn` tap is the hc-wide pre-mixer residual (`nextn.hnorm`
+  is 8192-wide), flattened to `[8192, n_tokens]` and explicitly expanded so
+  the scheduler allocates it;
+- embedding/hidden extraction copies use the actual tensor widths.
+
+Local validation (4-layer slice, CPU):
+
+- `llama-server --spec-type draft-mtp` (in-file): 32 tokens, 84 drafts,
+  no crash; 1 draft accepted.
+- `llama-server -md slice-4l-mtp.gguf --spec-type draft-mtp`: 16 tokens,
+  39 drafts, no crash; 1 accepted.
+- Plain text output is identical with and without the MTP path.
+
+Acceptance is 1/84 because the 4-layer slice itself outputs gibberish; the
+MTP head was trained on full-depth hidden states, so a 4-layer hidden state
+is far off distribution. Draft acceptance and speedup can only be measured
+on the full 40-layer model on the pod. Engine branch `qwen4-pilot-local`
+(commit `9764170c0`) is pushed.
 
 ## Consequences for the pod pilot
 
 - Budget the **6-shard** slice (5 + `00013`), ~13.5 GB, not 9 GB.
 - Use the 4-layer slice for text/MTP/vision; a 1-layer slice will crash.
-- The MTP `-md` gate is blocked; either plan the in-file MTP extension or
-  record MTP as a known blocker before the full run.
+- The MTP engine gate is green locally (in-file and `-md`); measure draft
+  acceptance and speedup on the full model on the pod.
 - The pod build must include the converter map patch, the private-type
   validation patch, and the chat-template staging.
 - The pod pilot did the CUDA build, the same 6-shard slice on CUDA, and the

@@ -49,13 +49,13 @@ readiness; `$60` cap approved.**
 - Local: text 4l, Q6_K repack, and mmproj/vision CLI pass.
 - Pod: L40S CUDA build passes; 4-layer text generates at 225 tok/s; vision
   encodes in 28 ms; spend `$0.99`, balance `$8.49`, pod terminated.
-- MTP `-md` is blocked on CPU and CUDA. The Scion exporter now writes an
-  in-file MTP block (`--mtp`) with the same layout as the converter; the
-  engine in-file path now passes the width copies but hits a null `out_ids`
-  buffer on the third draft decode. Q4-G2
-  needs engine work; the exporter side is ready.
+- MTP runs end-to-end on the 4-layer slice, both in-file (`--mtp`) and with
+  `-md`; acceptance is 1/84 there because the slice itself is gibberish.
+  Engine fixes are on pushed branch `qwen4-pilot-local` (`9764170c0`).
+  Full-model MTP acceptance/speedup is the remaining Q4-G2 item.
 - Chat template must be copied to the model root; EOS needs 248044 too.
-- New patches: converter map, private-type validation; experimental MTP width.
+- New patches: converter map, private-type validation; MTP engine fixes on
+  `qwen4-pilot-local` (pushed).
 - New scripts: `make_slice_index.py`, `local_slice_pilot.sh`,
   `pod_pilot.sh`.
 
@@ -80,8 +80,8 @@ readiness; `$60` cap approved.**
 - `qwen4-hard-v1` confirm set not built/frozen yet; screen 90 reuses
   `items_r2`.
 - Tokenizer parity on the pod with the official processor.
-- **MTP:** `-md` and the CPU in-file path both crash; Q4-G2 is blocked until
-  the engine path is fixed or an in-file exporter is written.
+- **MTP:** engine path works on the 4-layer slice (in-file and `-md`); the
+  full-model acceptance/speedup measurement has not run.
 - 128-wide PLE runtime load; PLE table not in the 6-shard slice.
 - Strata Qwen4 port (separate project).
 - Loop core band/T/data and runtime route are a scope proposal only; separate
@@ -89,8 +89,8 @@ readiness; `$60` cap approved.**
 
 ## Next
 
-1. Fix the Qwen4 engine draft `out_ids` graph-buffer reuse; the exporter side
-   is ready. Do not start the full lane until Q4-G2 can pass.
+1. Run the full-model MTP gate on the pod (acceptance, speedup, vision+MTP);
+   the local engine path is green and `qwen4-pilot-local` is pushed.
 2. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
 3. When the full lane is MTP-ready, verify stock/rate against the `$60`
    formula, approve the booking in writing, then run the full slice gate.

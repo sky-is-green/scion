@@ -171,13 +171,12 @@ tensors. A 4-layer slice produced 138 tensors, 6 `nextn` tensors and 32
 `blk.L` tensors, with the same names/shapes as the converter's in-file MTP
 output. See `PILOT-NOTES.md`.
 
-The separate converter draft remains a fallback but is blocked: `--mtp` +
-`llama-server -md` hits the draft `n_embd_out` (8192) vs target
-`n_embd_nextn` (2048) assert, and after the experimental width patch it still
-crashes in `llm_graph_input_out_ids::set_input`. The in-file path currently
-gets further but crashes in `llm_graph_input_embd_h::set_input` because the
-shared-context MTP process does not populate `embd_state` for qwen4exp. That is
-the remaining engine fix; the exporter side is ready.
+The engine path runs end-to-end on the 4-layer slice, both in-file and with
+`-md`: the trunk taps the hc-wide 8192 `h_nextn` residual (matching the
+8192-wide `nextn.hnorm`), the draft tolerates unused/zero-output `out_ids`,
+and extraction copies use the actual tensor widths. Draft acceptance is only
+measured meaningfully on the full 40-layer model; the 4-layer slice outputs
+gibberish. Engine commit `9764170c0` on branch `qwen4-pilot-local` is pushed.
 
 llama.cpp carries the draft tokenizer in the GGUF, so the 3.8 `draft_vocab.bin`
 question does not apply. If Strata is ported later, build a fresh Qwen4 subset;

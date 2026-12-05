@@ -43,9 +43,10 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - `scion-llama.cpp` registers `Qwen4MoeForConditionalGeneration` for text,
   `--mtp` and `--mmproj`; the patch is at
   `qwen 4/patches/qwen4moe-converter.patch`.
-- MTP route: the Scion exporter now supports `--mtp` in-file MTP blocks.
-  The separate converter draft remains a fallback but its `-md` path is
-  blocked; the in-file engine path still needs the MTP-head `result_norm` width fix.
+- MTP route: the Scion exporter supports `--mtp` in-file MTP blocks, and the
+  engine runs both in-file and `-md` on the 4-layer slice. Full-model
+  acceptance/speedup is the remaining gate; engine branch
+  `qwen4-pilot-local` (commit `9764170c0`) is pushed.
 - Tokenizer: `tokenizer-compat/` is a standard BPE; a local 100-prompt check
   produced identical IDs to the reference `Qwen4Tokenizer`, including special
   tokens and a chat-template prompt.
@@ -53,9 +54,8 @@ pilot/dry-run readiness. This is not a download or rent authorization.
   `00032`, `00033` (~13.5 GB) covers a 4-layer text slice (0-3, includes
   layer 3 full attention), embed, head, MTP and vision. A 1-layer slice
   crashes the hybrid KV cache; see `PILOT-NOTES.md`.
-- Local slice pilot passed text, vision and Q6_K repack. The in-file MTP
-  exporter matches the converter layout; the engine path is the remaining
-  blocker.
+- Local slice pilot passed text, vision, Q6_K repack and MTP decode (in-file
+  and `-md`). The MTP exporter matches the converter layout.
 - Local loop wiring test passes (`tests/test_qwen4_loop_tiny.py`): synthetic
   4-layer Qwen4 model, T=1 bit-exact, T=2 forward/backward, adapter-only grads.
   CPU/random weights, not a quality result.
@@ -70,8 +70,8 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - `qwen4-hard-v1` confirm set, vision set and MTP set are not built/frozen yet.
 - Tokenizer parity on the pod with the official processor is still unconfirmed.
 - `qwen4exp.cpp` `case 40` label and the 4-layer slice are untested on CUDA.
-- `llama-server -md` is **blocked on CPU and CUDA**; the in-file exporter is
-  ready, but the engine still needs the `result_norm` width fix.
+- Full-model MTP acceptance/speedup is unmeasured; local MTP decode uses the
+  gibberish 4-layer slice, so acceptance there is not meaningful.
 - 128-wide PLE runtime load; expert-type survival (local Q6_K repack passed).
 - Strata Qwen4 support is not started; it is a separate engine project.
 - Loop adapter core/T/data and runtime route are a scope proposal, not a plan
@@ -95,9 +95,8 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 4. Run the ternary text+PLE export with `--mtp`; verify 41 blocks (40 + MTP),
    256 experts, PLE layer 1, 128-wide rows, `nextn_predict_layers=1` and the
    geometry; then the F16 mmproj.
-5. Fix the engine draft `out_ids` buffer; test vision+MTP independently
-   before the body sweep; then screen body/PLE on 90 and confirm the final body
-   on 300.
+5. Measure vision+MTP independently on the full model before the body sweep;
+   then screen body/PLE on 90 and confirm the final body on 300.
 
 ## Boundaries
 
