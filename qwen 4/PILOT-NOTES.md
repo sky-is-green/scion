@@ -165,14 +165,14 @@ The llama.cpp in-file MTP path is still blocked, but the failure moved:
 - the `build_inp_out_ids` zero-output crash is fixed;
 - the target `n_embd_nextn` was corrected from 2048 to the hc-wide 8192
   (`n_embd_out`); this gets past the `embd_state` assertion;
-- the next draft decode now copies `result_norm` with `n_embd_out` 8192 while
-  the tensor is only 2048-wide (13 x 2048 f32 = 106,496 bytes vs 425,984
-  requested). This is an MTP-head output-width mismatch in
-  `llama_context::decode`; the draft `t_embd` is 2048-wide, the context uses
-  the hc-wide `n_embd_out`.
-- Next engine fix: make the MTP draft context copy `t_embd` at `n_embd`
-  (2048), or emit a 2048-wide `result_norm` from `graph_mtp`. The exporter side
-  is ready.
+- the next copy used `n_embd_nextn` 8192 on a 2048-wide `result_norm`
+  (13 x 2048 f32 = 106,496 bytes vs 425,984 requested); making the copy use
+  the tensor width gets past it;
+- the next decode now hits `llm_graph_input_out_ids::set_input` with a null
+  `out_ids` buffer on the third draft decode (8 output rows). This is a graph
+  reuse/allocation issue for the MTP draft, not the exporter.
+- Next engine fix: inspect the draft graph cache/reuse around `out_ids`; the
+  zero-output guard is not enough. The exporter side is ready.
 
 ## Consequences for the pod pilot
 

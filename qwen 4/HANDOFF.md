@@ -95,7 +95,7 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 4. Run the ternary text+PLE export with `--mtp`; verify 41 blocks (40 + MTP),
    256 experts, PLE layer 1, 128-wide rows, `nextn_predict_layers=1` and the
    geometry; then the F16 mmproj.
-5. Fix the engine MTP-head `result_norm` width; test vision+MTP independently
+5. Fix the engine draft `out_ids` buffer; test vision+MTP independently
    before the body sweep; then screen body/PLE on 90 and confirm the final body
    on 300.
 

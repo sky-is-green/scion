@@ -51,8 +51,8 @@ readiness; `$60` cap approved.**
   encodes in 28 ms; spend `$0.99`, balance `$8.49`, pod terminated.
 - MTP `-md` is blocked on CPU and CUDA. The Scion exporter now writes an
   in-file MTP block (`--mtp`) with the same layout as the converter; the
-  engine in-file path now passes `out_ids`/`embd_state` but copies the 2048-wide
-  `result_norm` at 8192. Q4-G2
+  engine in-file path now passes the width copies but hits a null `out_ids`
+  buffer on the third draft decode. Q4-G2
   needs engine work; the exporter side is ready.
 - Chat template must be copied to the model root; EOS needs 248044 too.
 - New patches: converter map, private-type validation; experimental MTP width.
@@ -89,8 +89,8 @@ readiness; `$60` cap approved.**
 
 ## Next
 
-1. Fix the Qwen4 engine MTP-head `result_norm` width; the exporter side is
-   ready. Do not start the full lane until Q4-G2 can pass.
+1. Fix the Qwen4 engine draft `out_ids` graph-buffer reuse; the exporter side
+   is ready. Do not start the full lane until Q4-G2 can pass.
 2. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
 3. When the full lane is MTP-ready, verify stock/rate against the `$60`
    formula, approve the booking in writing, then run the full slice gate.
