@@ -943,9 +943,14 @@ class Exporter:
 
     def run(self):
         t_start = time.time()
+        # The PLE table is registered without a tensor and streamed after the
+        # regular tensors; the writer must spool the regular tensors so
+        # write_tensors_to_file() does not assert on the table's empty TensorInfo.
+        use_temp_file = (getattr(self.args, "use_temp_file", False)
+                         or self.ple != "none")
         writer = gguf.GGUFWriter(
             str(self.args.out), ARCH,
-            use_temp_file=getattr(self.args, "use_temp_file", False))
+            use_temp_file=use_temp_file)
         self.write_kv(writer)
         self.write_tokenizer(writer)
         for il in range(self.args.layers):

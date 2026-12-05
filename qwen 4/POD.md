@@ -1,9 +1,9 @@
 # Pod plan — Qwen4-35B-A3B Scion ternary
 
-**Status (2026-12-04): planning frozen; `$9` pilot done; full booking
-deferred.** The `$60` full-lane cap is approved. The pilot spent `$0.99`
-(L40S, 3,238 s) and the pod was terminated; balance `$8.49`. See
-`DECISIONS.md` and `PILOT-NOTES.md`.
+**Status (2026-12-05): planning frozen; `$9` pilot done; MTP engine path green
+locally.** The `$60` full-lane cap is approved; the remaining **`$8.49`** is
+approved for the full-model gate session below. The pilot spent `$0.99` on the
+L40S and the pod was terminated. See `DECISIONS.md` and `PILOT-NOTES.md`.
 
 ## Why a pod
 
@@ -84,18 +84,47 @@ At `$1.25/h`, 40 h is about `$51`. At A100 `$1.64/h`, the window is ~34 h.
   lowering N.
 - Delete the volume after artifacts are copied back.
 
+## Full-model gate session (`$8`)
+
+The remaining pilot balance is approved for a single gate session before the
+full lane. The goal is to test the pod-only unknowns, not to run the sweep.
+
+**Gate checklist (stop after each item if it fails):**
+
+1. Setup + CUDA build from `qwen4-pilot-local` (`~25 min`).
+2. Full 60.2 GB download (`~15-30 min`; start it before the build finishes if
+   the network allows).
+3. Full export: 40 layers, `--experts ptq1_0 --body f16 --ple q4_0 --mtp`
+   (`~2-3 h`). Verify 41 blocks, 6 `nextn` tensors, PLE KV and a finite
+   quantize/load.
+4. Load the full GGUF in `llama-server` at 4k; check text coherence and peak
+   VRAM (`~15 min`).
+5. MTP acceptance on `mtp100` (`~15 min`): draft acceptance, accepted tokens
+   and tok/s with and without `--spec-type draft-mtp`.
+6. Vision: mmproj export + one frozen image (`~15 min`).
+7. B0 FP8: install vLLM/SGLang in a separate venv and load
+   `Qwen/Qwen4-35B-A3B-FP8`; one 16-token generation (`~45 min`). If it fails,
+   record the exact error; do not spend more than 45 min.
+
+**Budget:** at L40S `$1.09/h`, 5 h is `~$5.5` plus disk; stop at **`$7`** spent
+or **6 h** elapsed. Copy artifacts before deleting the pod.
+
+**Pass/fail:** pass means (a) full export completes and loads, (b) MTP drafts
+and shows non-zero acceptance, (c) vision encodes, (d) either B0 loads or its
+failure is recorded. The body sweep still requires the full booking.
+
 ## Stages
 
 0. **Booking** — verify stock, rate and all-in cost; approve the booking in
    writing. Nothing is rented before this.
 1. **Setup** — create a pod venv with torch for the pod GPU (CUDA on
    L40S/A100; ROCm only if a 7900 XT pod is chosen). Clone `scion-llama.cpp`
-   `analysis/ppl-stream`, apply `qwen4moe-converter.patch`,
-   `qwen4-40-layer-label.patch` and `qwen4-quantize-private-types.patch`;
-   build `llama-quantize`, `llama-cli`,
-   `llama-server`, `llama-mtmd-cli`; pin `transformers 5.26.0.dev0` for native
+   branch `qwen4-pilot-local` (`9764170c0`, which already carries the converter
+   map, 40-layer label, private-quant validation and MTP engine fixes) and
+   `scion` `scion-test` (`c6dca1e`); build `llama-quantize`, `llama-cli`,
+   `llama-server`, `llama-mtmd-cli`; pin `transformers 5.26.0` for native
    `AutoModel` (the shared proxy/compact path has a config fallback); stage the
-   compat tokenizer at the model root.
+   compat tokenizer at the model root. No manual patch application.
 2. **Slice (pilot/dry-run)** — download shards `00011`, `00012`, `00013`,
    `00031`, `00032`, `00033` (~13.5 GB) plus config/index/tokenizer. Build a
    **four-layer** text slice (0-3; layer 3 is the first full attention layer)
@@ -108,11 +137,13 @@ At `$1.25/h`, 40 h is about `$51`. At A100 `$1.64/h`, the window is ~34 h.
    download.
 3. **Download** — `hf download Qwen/Qwen4-35B-A3B-FP8` to
    `$WORK/models-qwen4/qwen4-35b-fp8` (60.2 GB). Stage the tokenizer again.
-4. **Ternary text + PLE** — `qwen4exp_export.py --layers 40 --experts ptq1_0
-   --body f16 --ple q4_0`.
+4. **Ternary text + PLE + MTP** — `qwen4exp_export.py --layers 40 --experts
+   ptq1_0 --body f16 --ple q4_0 --mtp`. Verify 41 blocks (40 + MTP), 256
+   experts, PLE layer 1 and `nextn_predict_layers=1`.
 5. **Vision** — `convert_hf_to_gguf.py --mmproj --outtype f16`.
-6. **MTP** — converter `--mtp` draft; the Scion text export is the target.
-   Verify acceptance with `llama-server -md` (fallback: in-file MTP).
+6. **MTP** — the Scion text export carries the in-file MTP block (`--mtp`).
+   Verify acceptance with `llama-server --spec-type draft-mtp` (no `-md`);
+   the separate converter draft is a fallback only.
 7. **Body sweep** — Q8_0, Q6_K, Q5_K_M, Q4_K_M; bit-copy experts/PLE/MTP.
    Screen each on 90 items at 16k; confirm the smallest passing body on 300
    items at 32k (see `EVAL-PROTOCOL.md`).

@@ -1,0 +1,376 @@
+{
+  "manifest": {
+    "protocol": "qwen4-screen90",
+    "frozen_at": "2026-12-05",
+    "source": "heldoutlab/bonsai2-27b-test items_r2 scored test items",
+    "family": "reasoning/coding/tools",
+    "n": 90,
+    "per_family": 30,
+    "items_sha256": "1f2f1bb4a29c7ea1354b93e6df1eac5a8003a4e30f7dc008176f62fedd9edac0",
+    "order": "sha256(id) within family",
+    "cap": 16384,
+    "exclusions": "items_r2 *P calibration ids"
+  },
+  "items": [
+    {
+      "id": "R09",
+      "family": "reasoning"
+    },
+    {
+      "id": "R21",
+      "family": "reasoning"
+    },
+    {
+      "id": "R29",
+      "family": "reasoning"
+    },
+    {
+      "id": "R20",
+      "family": "reasoning"
+    },
+    {
+      "id": "R05",
+      "family": "reasoning"
+    },
+    {
+      "id": "R16",
+      "family": "reasoning"
+    },
+    {
+      "id": "R10",
+      "family": "reasoning"
+    },
+    {
+      "id": "R07",
+      "family": "reasoning"
+    },
+    {
+      "id": "R11",
+      "family": "reasoning"
+    },
+    {
+      "id": "R18",
+      "family": "reasoning"
+    },
+    {
+      "id": "R24",
+      "family": "reasoning"
+    },
+    {
+      "id": "R30",
+      "family": "reasoning"
+    },
+    {
+      "id": "R15",
+      "family": "reasoning"
+    },
+    {
+      "id": "R03",
+      "family": "reasoning"
+    },
+    {
+      "id": "R13",
+      "family": "reasoning"
+    },
+    {
+      "id": "R04",
+      "family": "reasoning"
+    },
+    {
+      "id": "R19",
+      "family": "reasoning"
+    },
+    {
+      "id": "R26",
+      "family": "reasoning"
+    },
+    {
+      "id": "R28",
+      "family": "reasoning"
+    },
+    {
+      "id": "R17",
+      "family": "reasoning"
+    },
+    {
+      "id": "R08",
+      "family": "reasoning"
+    },
+    {
+      "id": "R27",
+      "family": "reasoning"
+    },
+    {
+      "id": "R02",
+      "family": "reasoning"
+    },
+    {
+      "id": "R23",
+      "family": "reasoning"
+    },
+    {
+      "id": "R22",
+      "family": "reasoning"
+    },
+    {
+      "id": "R25",
+      "family": "reasoning"
+    },
+    {
+      "id": "R01",
+      "family": "reasoning"
+    },
+    {
+      "id": "R06",
+      "family": "reasoning"
+    },
+    {
+      "id": "R14",
+      "family": "reasoning"
+    },
+    {
+      "id": "R12",
+      "family": "reasoning"
+    },
+    {
+      "id": "C09",
+      "family": "coding"
+    },
+    {
+      "id": "C30",
+      "family": "coding"
+    },
+    {
+      "id": "C03",
+      "family": "coding"
+    },
+    {
+      "id": "C22",
+      "family": "coding"
+    },
+    {
+      "id": "C05",
+      "family": "coding"
+    },
+    {
+      "id": "C01",
+      "family": "coding"
+    },
+    {
+      "id": "C24",
+      "family": "coding"
+    },
+    {
+      "id": "C11",
+      "family": "coding"
+    },
+    {
+      "id": "C27",
+      "family": "coding"
+    },
+    {
+      "id": "C26",
+      "family": "coding"
+    },
+    {
+      "id": "C04",
+      "family": "coding"
+    },
+    {
+      "id": "C02",
+      "family": "coding"
+    },
+    {
+      "id": "C13",
+      "family": "coding"
+    },
+    {
+      "id": "C10",
+      "family": "coding"
+    },
+    {
+      "id": "C19",
+      "family": "coding"
+    },
+    {
+      "id": "C17",
+      "family": "coding"
+    },
+    {
+      "id": "C07",
+      "family": "coding"
+    },
+    {
+      "id": "C21",
+      "family": "coding"
+    },
+    {
+      "id": "C08",
+      "family": "coding"
+    },
+    {
+      "id": "C25",
+      "family": "coding"
+    },
+    {
+      "id": "C15",
+      "family": "coding"
+    },
+    {
+      "id": "C20",
+      "family": "coding"
+    },
+    {
+      "id": "C18",
+      "family": "coding"
+    },
+    {
+      "id": "C06",
+      "family": "coding"
+    },
+    {
+      "id": "C16",
+      "family": "coding"
+    },
+    {
+      "id": "C23",
+      "family": "coding"
+    },
+    {
+      "id": "C28",
+      "family": "coding"
+    },
+    {
+      "id": "C29",
+      "family": "coding"
+    },
+    {
+      "id": "C12",
+      "family": "coding"
+    },
+    {
+      "id": "C14",
+      "family": "coding"
+    },
+    {
+      "id": "T04",
+      "family": "tools"
+    },
+    {
+      "id": "T09",
+      "family": "tools"
+    },
+    {
+      "id": "T01",
+      "family": "tools"
+    },
+    {
+      "id": "T29",
+      "family": "tools"
+    },
+    {
+      "id": "T02",
+      "family": "tools"
+    },
+    {
+      "id": "T03",
+      "family": "tools"
+    },
+    {
+      "id": "T25",
+      "family": "tools"
+    },
+    {
+      "id": "T30",
+      "family": "tools"
+    },
+    {
+      "id": "T18",
+      "family": "tools"
+    },
+    {
+      "id": "T13",
+      "family": "tools"
+    },
+    {
+      "id": "T28",
+      "family": "tools"
+    },
+    {
+      "id": "T07",
+      "family": "tools"
+    },
+    {
+      "id": "T06",
+      "family": "tools"
+    },
+    {
+      "id": "T21",
+      "family": "tools"
+    },
+    {
+      "id": "T11",
+      "family": "tools"
+    },
+    {
+      "id": "T23",
+      "family": "tools"
+    },
+    {
+      "id": "T14",
+      "family": "tools"
+    },
+    {
+      "id": "T05",
+      "family": "tools"
+    },
+    {
+      "id": "T12",
+      "family": "tools"
+    },
+    {
+      "id": "T15",
+      "family": "tools"
+    },
+    {
+      "id": "T16",
+      "family": "tools"
+    },
+    {
+      "id": "T17",
+      "family": "tools"
+    },
+    {
+      "id": "T22",
+      "family": "tools"
+    },
+    {
+      "id": "T20",
+      "family": "tools"
+    },
+    {
+      "id": "T27",
+      "family": "tools"
+    },
+    {
+      "id": "T08",
+      "family": "tools"
+    },
+    {
+      "id": "T26",
+      "family": "tools"
+    },
+    {
+      "id": "T24",
+      "family": "tools"
+    },
+    {
+      "id": "T10",
+      "family": "tools"
+    },
+    {
+      "id": "T19",
+      "family": "tools"
+    }
+  ]
+}

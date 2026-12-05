@@ -50,15 +50,19 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - Tokenizer: `tokenizer-compat/` is a standard BPE; a local 100-prompt check
   produced identical IDs to the reference `Qwen4Tokenizer`, including special
   tokens and a chat-template prompt.
+- Eval sets frozen at `qwen 4/eval/` (confirm 300, screen 90, vision 150,
+  MTP 100 + identity 50) with a self-check suite.
+- PLE: the exporter streams the 20.48B Q4_0 table with the temp-file spool;
+  a 4-layer + PLE slice (14.95 GB) loads and generates on CPU.
 - Slice shard set for the cheap gate: `00011`, `00012`, `00013`, `00031`,
   `00032`, `00033` (~13.5 GB) covers a 4-layer text slice (0-3, includes
   layer 3 full attention), embed, head, MTP and vision. A 1-layer slice
   crashes the hybrid KV cache; see `PILOT-NOTES.md`.
 - Local slice pilot passed text, vision, Q6_K repack and MTP decode (in-file
   and `-md`). The MTP exporter matches the converter layout.
-- Local loop wiring test passes (`tests/test_qwen4_loop_tiny.py`): synthetic
-  4-layer Qwen4 model, T=1 bit-exact, T=2 forward/backward, adapter-only grads.
-  CPU/random weights, not a quality result.
+- Local loop wiring test passed in the CPU-only env: synthetic 4-layer Qwen4
+  model, T=1 bit-exact, T=2 forward/backward, adapter-only grads. The current
+  ROCm torch env trips a Triton CPU-tensor bug; environment, not model code.
 - Pipeline/pod/loop-scope docs drafted from the QFN work.
 - Structure on `scion-test`; `main` was not rebased.
 
@@ -67,31 +71,31 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - **Booking:** provider/GPU/region/rate deferred to pilot readiness; the `$60`
   cap is approved, the booking is not.
 - No pod; no 60 GB download; no export run.
-- `qwen4-hard-v1` confirm set, vision set and MTP set are not built/frozen yet.
 - Tokenizer parity on the pod with the official processor is still unconfirmed.
 - `qwen4exp.cpp` `case 40` label and the 4-layer slice are untested on CUDA.
-- Full-model MTP acceptance/speedup is unmeasured; local MTP decode uses the
-  gibberish 4-layer slice, so acceptance there is not meaningful.
-- 128-wide PLE runtime load; expert-type survival (local Q6_K repack passed).
+- Full-model PLE load and MTP acceptance/speedup are unmeasured; local MTP
+  decode uses the gibberish 4-layer slice, so acceptance there is not
+  meaningful. The 4-layer PLE slice does load and generate.
+- Expert-type survival beyond the local Q6_K repack is unconfirmed at full
+  size.
 - Strata Qwen4 support is not started; it is a separate engine project.
 - Loop adapter core/T/data and runtime route are a scope proposal, not a plan
   to execute.
 
 ## First five actions for the 35B project
 
-1. Build and freeze `qwen4-hard-v1`, the 150-item vision set and the MTP
-   acceptance set. The local 4-layer slice dry-run is done; see
-   `PILOT-NOTES.md`.
+1. Run the full-model gate session: export 40 layers with `--ple q4_0 --mtp`,
+   load + PLE, MTP acceptance, vision and B0. Eval sets are frozen; see
+   `PILOT-NOTES.md` and `POD.md`.
 2. When pilot-ready, verify stock/rate against the `$60` formula, approve the
    booking in writing, create a pod venv with torch for the pod GPU; clone
-   `scion-llama.cpp` `analysis/ppl-stream` and apply
-   `qwen4moe-converter.patch`, `qwen4-40-layer-label.patch` and
-   `qwen4-quantize-private-types.patch`; build `llama-quantize`, `llama-cli`,
-   `llama-server`, `llama-mtmd-cli`; pin `transformers==5.26.0` (stable
-   supports `qwen4_moe`) and `huggingface_hub>=2.4` for native `AutoModel`.
-3. Stage `tokenizer-compat/` (including `chat_template.jinja`) and fetch the
-   6-shard slice; build a 4-layer text slice, MTP draft and mmproj; load them
-   in llama.cpp.
+   `scion-llama.cpp` `qwen4-pilot-local` (`9764170c0`) and `scion`
+   `scion-test` (`c6dca1e`); build `llama-quantize`, `llama-cli`,
+   `llama-server`, `llama-mtmd-cli`; pin `transformers==5.26.0` and
+   `huggingface_hub>=2.4` for native `AutoModel`.
+3. Download the full source and stage `tokenizer-compat/` (including
+   `chat_template.jinja`); export the 40-layer ternary text+PLE+MTP GGUF and
+   the F16 mmproj.
 4. Run the ternary text+PLE export with `--mtp`; verify 41 blocks (40 + MTP),
    256 experts, PLE layer 1, 128-wide rows, `nextn_predict_layers=1` and the
    geometry; then the F16 mmproj.

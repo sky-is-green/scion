@@ -14,19 +14,19 @@ readiness; `$60` cap approved.**
 - Scion exporter geometry fixed for Qwen4-35B (inner 4096, state 128,
   time rank 32, group 16).
 - `Qwen4MoeForConditionalGeneration` registered for text/MTP/mmproj.
-- MTP route resolved: converter `--mtp` draft; the Scion text export is the
-  target.
+- MTP route resolved: Scion exporter `--mtp` in-file block is primary; the
+  engine runs in-file and `-md` on the slice.
 - Tokenizer: local compat-vs-reference check passed on 100 prompts; stage
   `tokenizer-compat/` before export/conversion.
-- Slice gate defined: shards `00011`, `00012`, `00031`, `00032`, `00033`
-  (~9 GB) for layer 0, embed, head, MTP and vision.
+- Slice gate defined: shards `00011`, `00012`, `00013`, `00031`, `00032`,
+  `00033` (~13.5 GB) for layers 0-3, embed, head, MTP, PLE and vision.
 - Local geometry check: the saved config builds a meta `Qwen4ExpTextModel` at
   55.01B text+PLE parameters (20.48B PLE), 40 layers, 256 experts, hidden 2048.
   No weights downloaded.
-- Local loop wiring test passes:
-  `qwen 4/tests/test_qwen4_loop_tiny.py` (T=1 bit-exact, T=2
-  forward/backward, adapter-only grads, config fallback). CPU/random weights,
-  not a quality result.
+- Local loop wiring test passed in the CPU-only env (T=1 bit-exact, T=2
+  forward/backward, adapter-only grads, config fallback). The current ROCm
+  torch env trips a Triton CPU-tensor bug; environment, not model code.
+  CPU/random weights, not a quality result.
 - Local converter mapping test passes:
   `qwen 4/tests/test_converter_mappings.py` (MTP and vision names).
 - Shared `moe/qwen4exp_proxy.py` has a Qwen4 config fallback; the QFN
@@ -55,7 +55,12 @@ readiness; `$60` cap approved.**
   Full-model MTP acceptance/speedup is the remaining Q4-G2 item.
 - Chat template must be copied to the model root; EOS needs 248044 too.
 - New patches: converter map, private-type validation; MTP engine fixes on
-  `qwen4-pilot-local` (pushed).
+  `qwen4-pilot-local` (pushed); PLE export now auto-enables the temp-file
+  spool.
+- PLE local validation: 4-layer + full 20.48B PLE Q4_0 table exports to
+  14.95 GB and loads/generates on CPU (145 tensors, 21.3 GB peak export RSS).
+- Eval sets built and frozen (`qwen 4/eval/`): confirm 300, screen 90,
+  vision 150, MTP 100 + identity 50; `test_eval_sets.py` passes 5/5.
 - New scripts: `make_slice_index.py`, `local_slice_pilot.sh`,
   `pod_pilot.sh`.
 
@@ -77,20 +82,21 @@ readiness; `$60` cap approved.**
   `$60` cap is approved; the `$9` pilot is spent ($0.99).
 - Pilot pod terminated; no 60.2 GB full source, no full export, no quant
   sweep, no serving.
-- `qwen4-hard-v1` confirm set not built/frozen yet; screen 90 reuses
-  `items_r2`.
 - Tokenizer parity on the pod with the official processor.
 - **MTP:** engine path works on the 4-layer slice (in-file and `-md`); the
   full-model acceptance/speedup measurement has not run.
-- 128-wide PLE runtime load; PLE table not in the 6-shard slice.
+- Full-model PLE load: the 4-layer PLE slice loads, but the 40-layer model
+  with PLE has not run.
 - Strata Qwen4 port (separate project).
 - Loop core band/T/data and runtime route are a scope proposal only; separate
   approval.
 
 ## Next
 
-1. Run the full-model MTP gate on the pod (acceptance, speedup, vision+MTP);
-   the local engine path is green and `qwen4-pilot-local` is pushed.
-2. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
-3. When the full lane is MTP-ready, verify stock/rate against the `$60`
-   formula, approve the booking in writing, then run the full slice gate.
+1. Run the full-model gate session on the pod (export + PLE load + MTP
+   acceptance + vision + B0) within the remaining `$8.49`; the local engine
+   path and eval sets are ready.
+2. If the gate passes, verify stock/rate against the `$60` formula, approve
+   the full booking in writing, then run the body sweep.
+3. Keep the confirm/vision/MTP sets frozen; any change is a new protocol
+   version.

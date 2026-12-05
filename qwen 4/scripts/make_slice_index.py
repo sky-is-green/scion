@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 
-def keep_tensor(name: str, layers: int) -> bool:
+def keep_tensor(name: str, layers: int, keep_ple: bool = False) -> bool:
     if name.startswith("model.visual."):
         return True
     if name.startswith("mtp."):
@@ -39,7 +39,7 @@ def keep_tensor(name: str, layers: int) -> bool:
         return True
     if name.startswith("model.language_model.layers."):
         if ".ple." in name:
-            return False  # --ple none: the table is not in the 5-shard gate
+            return keep_ple  # the default gate slice uses --ple none
         try:
             il = int(name.split(".")[3])
         except (IndexError, ValueError):
@@ -54,6 +54,8 @@ def main() -> int:
                     help="dir with the 5 shards, config.json and full index")
     ap.add_argument("--dst", required=True, type=Path)
     ap.add_argument("--layers", type=int, default=1)
+    ap.add_argument("--ple", action="store_true",
+                    help="keep the per-layer-embedding tensors (needs all PLE shards)")
     args = ap.parse_args()
 
     src, dst = args.src, args.dst
@@ -76,7 +78,7 @@ def main() -> int:
         return 2
 
     kept = {name: shard for name, shard in weight_map.items()
-            if keep_tensor(name, args.layers)}
+            if keep_tensor(name, args.layers, args.ple)}
     if not kept:
         print("no tensors selected; check tensor names", file=sys.stderr)
         return 2
@@ -92,10 +94,11 @@ def main() -> int:
     (dst / "shards").mkdir(exist_ok=True)
 
     # Patch only the text decoder depth and layer list. Keep the vision depth
-    # at 27 and the MTP block at 1. The slice has no PLE layers; --ple none.
+    # at 27 and the MTP block at 1. PLE is optional: only a --ple slice keeps
+    # the table and the original PLE layer list.
     text["num_hidden_layers"] = args.layers
     text["layer_types"] = list(text["layer_types"])[:args.layers]
-    text["ple_layer_ids"] = []
+    text["ple_layer_ids"] = list(text.get("ple_layer_ids", [])) if args.ple else []
     cfg["text_config"] = text
 
     (dst / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
@@ -155,7 +158,8 @@ def main() -> int:
         "source_tensors": len(weight_map),
         "shards": shards,
         "copied": copied,
-        "note": "vision and MTP kept in full; PLE layers cleared; --ple none",
+        "note": ("vision and MTP kept in full; PLE kept" if args.ple else
+                 "vision and MTP kept in full; PLE layers cleared; --ple none"),
     }
     (dst / ".slice_meta.json").write_text(json.dumps(meta, indent=2) + "\n")
 

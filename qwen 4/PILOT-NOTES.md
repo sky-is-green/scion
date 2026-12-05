@@ -185,6 +185,28 @@ is far off distribution. Draft acceptance and speedup can only be measured
 on the full 40-layer model on the pod. Engine branch `qwen4-pilot-local`
 (commit `9764170c0`) is pushed.
 
+## PLE export and load - 2026-12-05
+
+The 128-wide PLE path is now tested locally, not just in the exporter tests:
+
+- downloaded shards 1-10 (~18 GB) so the full `ple_embedding` table is present;
+- `make_slice_index.py --ple` keeps the PLE tensors and the original
+  `ple_layer_ids`; the 4-layer slice has 8,273 tensors (138 PLE);
+- `qwen4exp_export.py --layers 4 --experts ptq1_0 --body f16 --ple q4_0
+  --mtp` produced a **14.95 GB** GGUF in 286 s with **145 tensors**, including
+  `blk.1.ple_*` and the `per_layer_token_embd.weight` Q4_0 table
+  (160,003,584 x 128, 11.52 GB). Peak RSS was 21.3 GB.
+- the first PLE export failed in `gguf_writer.write_tensors_to_file`: the
+  table is registered without a tensor object and is streamed after the
+  regular tensors, so the writer must use its temp-file spool. The exporter
+  now enables `use_temp_file` automatically whenever `--ple` is not `none`.
+- `llama-cli` loads the 145 tensors (verbose log confirms `blk.1.ple_*`) and
+  generates on CPU, 29.5 tok/s at 4 layers. Output is gibberish as expected
+  for a 4-layer slice; the point is that the PLE graph and table load work.
+
+This removes the PLE runtime-load risk for the slice. The full 40-layer
+model with PLE still needs the pod gate.
+
 ## Consequences for the pod pilot
 
 - Budget the **6-shard** slice (5 + `00013`), ~13.5 GB, not 9 GB.

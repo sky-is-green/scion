@@ -1,0 +1,19 @@
+{
+  "protocol": "qwen4-vision150",
+  "frozen_at": "2026-12-05",
+  "n": 150,
+  "subsets": {
+    "docvqa": 50,
+    "chartqa": 50,
+    "mmmu": 50
+  },
+  "items_sha256": "ba07b751b6ccabf3b05fa1d35236b3e1ceb5235b17bab2d5ebacb6952913bf58",
+  "images_sha256": "ded6ad02f87ca29b61980fd8779ffa24b02654df9a9d080644fa21b1763293dd",
+  "sources": [
+    "nielsr/docvqa_1200_examples test",
+    "HuggingFaceM4/ChartQA test",
+    "MMMU/MMMU validation"
+  ],
+  "cap": 1024,
+  "note": "F16 mmproj only; primary baseline B0 vision if the reference runtime supports it"
+}

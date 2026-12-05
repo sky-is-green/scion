@@ -1,8 +1,16 @@
 # Qwen4-35B eval set freeze — `qwen4-hard-v1`
 
-**Status (2026-12-04): spec frozen; set not built.** This is the construction
-and freeze checklist for `DECISIONS.md` D5/D6 and `EVAL-PROTOCOL.md`. Build it
-before the pod sweep; do not score a candidate before the manifest is frozen.
+**Status (2026-12-05): built, self-checked and frozen.** The sets live under
+`qwen 4/eval/`; `qwen 4/eval/qwen4-hard-v1/manifest.json` carries the freeze
+hashes and counts. See `qwen 4/eval/README.md` for the exact sources,
+exclusions, grader dependencies and rebuild commands. This section remains the
+construction spec.
+
+Built: confirm 300 (100 reasoning, 100 coding, 100 tools), screen 90,
+vision 150, MTP 100 + identity 50, and the frozen official LCB-40 ids.
+Deviations are recorded in the README (AIME 2025 in confirm because AIME 2024
+is the official AIME-30; Codeforces 1800–2400 from `deepmind/code_contests`;
+tools are generated deterministic tasks).
 
 ## Layout
 

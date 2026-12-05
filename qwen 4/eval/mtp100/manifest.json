@@ -1,0 +1,11 @@
+{
+  "protocol": "qwen4-mtp-v1",
+  "frozen_at": "2026-12-05",
+  "source": "heldoutlab/bonsai2-27b-test items and items_r2 prompts",
+  "n_mtp": 100,
+  "n_identity": 50,
+  "prompts_sha256": "d82080901ae084143e78a84879f598196ff0d85f937d1564af0a6bff89398f16",
+  "identity_sha256": "4a7a7c3681f4af8f3600a9285f4ae06e9ebb6d6923d441c33ee098d3433481af",
+  "disjoint_from": "qwen4-hard-v1 confirm scoring items (fresh benchmarks)",
+  "acceptance_formula": "accepted_drafts / generated_drafts; identity at temperature 0"
+}

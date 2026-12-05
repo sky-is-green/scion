@@ -1,0 +1,85 @@
+{
+  "protocol": "qwen4-hard-v1",
+  "frozen_at": "2026-12-05",
+  "n": 300,
+  "per_family": {
+    "reasoning": 100,
+    "coding": 100,
+    "tools": 100
+  },
+  "items_sha256": "a4119a6981011a111f3c1671e5d4553af61eb2fbfca8ef7069197ebf935aee08",
+  "prompts_sha256": "dbd813ced89a766dd4694dc3225ad457d81380074174314a1cddd9ef254eef81",
+  "sources": {
+    "reasoning": {
+      "aime2025": 25,
+      "hmmt2024": 25,
+      "hmmt2025": 25,
+      "math500_l5": 25
+    },
+    "coding": {
+      "lcb_v6_stdin": 50,
+      "code_contests_cf_1800_2400": 50
+    },
+    "tools": {
+      "calendar": 20,
+      "files": 20,
+      "api": 20,
+      "approval": 20,
+      "tabular": 20
+    }
+  },
+  "exclusions": {
+    "official_aime30": "Maxwell-Jia/AIME_2024 (all 30 ids)",
+    "official_lcb40": "official/lcb40_ids.json",
+    "screen90": "screen90/ids.json"
+  },
+  "caps": {
+    "reasoning": 32768,
+    "coding": 32768,
+    "tools": 16384
+  },
+  "files_sha256": {
+    "reasoning": "71f1a8f935bf082ac4b2676040c7184e8cbf4e8f3af158a657652546a05378d4",
+    "coding": "2c6701dd0113b141c28230ec3efa8c7666ae1b544474dccf744ea46072dcaf65",
+    "tools": "914afd1ea6c51fd0c88e660abede2ab5c2cf048ad4fe90e3dbb72bbf921fcbbf",
+    "tools_demos_grader_only": "368e097779d2025eb1f7d488b6fb81fb7a01bcace294ab8558ed698e4a88c079",
+    "official_lcb40": "bd7258af860bb0e4ed8a2a449930095aa813a2a9f232af72ce827f6d5dd1557c",
+    "screen90": "f164b631dc146ae1854bba4c83a1eca602912d1b0bd0599e10a2bee63ef38693",
+    "mtp100": "4fdbdb22c2b5a665bff7934134b0b7d0770f7905fa8ce3980cb5a773244326f4",
+    "identity50": "d14d3894ab7748e67132197cf12512070ea68ee94cb6c0a1b7c015b9c7048a35",
+    "vision150": "9cba73123c1b7bcc7ad749a00544153d635fa38eed066ccd960106ea6834be43"
+  },
+  "grader_only_fields": [
+    "tests",
+    "answers",
+    "answer",
+    "expected",
+    "demo",
+    "options",
+    "images are passed to the model; answer keys and tests are not"
+  ],
+  "dependencies": {
+    "reasoning_grader": [
+      "math-verify",
+      "antlr4-python3-runtime==4.11",
+      "sympy"
+    ],
+    "coding_grader": [
+      "python3 stdlib"
+    ],
+    "tools_grader": [
+      "python3 stdlib"
+    ],
+    "vision_grader": [
+      "python3 stdlib"
+    ]
+  },
+  "self_check": {
+    "reasoning_reference_pass": "100/100",
+    "reasoning_wrong_rejected": "100/100",
+    "coding_grader_synthetic": "pass",
+    "tools_demo_replay": "100/100",
+    "vision_gold_pass": "150/150",
+    "vision_wrong_rejected": "spot-checked"
+  }
+}

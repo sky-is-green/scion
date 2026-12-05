@@ -1,5 +1,7 @@
 #!/bin/bash
 # Qwen4 pod pilot: setup, 6-shard/4-layer slice, text/vision/MTP checks.
+# MTP defaults to the in-file --spec-type draft-mtp path; use mtp-server-md for
+# the separate converter draft fallback.
 # Run on the pod from /workspace with the code tarball and test image present.
 set -euo pipefail
 
@@ -26,17 +28,20 @@ stage="${1:-all}"
 stage_setup() {
     if [ ! -d "$SCION/.git" ]; then
         git clone -b scion-test https://github.com/sky-is-green/scion.git "$SCION"
-        git -C "$SCION" checkout 955780f
     fi
-    tar --no-same-owner -xzf "$WORK/qwen4-pilot-code.tar.gz" -C "$WORK"
+    git -C "$SCION" fetch origin scion-test
+    git -C "$SCION" checkout c6dca1e
     if [ ! -d "$FORK/.git" ]; then
-        git clone -b archive/cleanup-2026-12-04/analysis__ppl-stream \
+        git clone -b qwen4-pilot-local \
             https://github.com/sky-is-green/scion-llama.cpp.git "$FORK"
     fi
-    git -C "$FORK" apply \
-        "$SCION/qwen 4/patches/qwen4moe-converter.patch" \
-        "$SCION/qwen 4/patches/qwen4-40-layer-label.patch" \
-        "$SCION/qwen 4/patches/qwen4-quantize-private-types.patch"
+    git -C "$FORK" fetch origin qwen4-pilot-local
+    git -C "$FORK" checkout 9764170c0
+    # the branch already carries the converter map, 40-layer label, private-quant
+    # validation and MTP engine fixes; no patch application is needed
+    if [ -f "$WORK/qwen4-pilot-code.tar.gz" ]; then
+        tar --no-same-owner -xzf "$WORK/qwen4-pilot-code.tar.gz" -C "$WORK"
+    fi
     export CUDACXX=/usr/local/cuda/bin/nvcc
     export PATH=/usr/local/cuda/bin:$PATH
     python3 -m venv --system-site-packages "$VENV"
@@ -137,7 +142,7 @@ stage_server() {
 }
 
 stage_mtp_server() {
-    "$BIN/llama-server" -m "$OUT" -md "$MTP" \
+    "$BIN/llama-server" -m "$OUT" --spec-type draft-mtp \
         -c 512 -ngl 99 -t 8 --jinja \
         --host 127.0.0.1 --port 8098 > "$LOG/mtp-server.log" 2>&1 &
     local pid=$!
@@ -155,6 +160,25 @@ stage_mtp_server() {
     trap - EXIT
 }
 
+stage_mtp_server_md() {
+    "$BIN/llama-server" -m "$OUT" -md "$MTP" --spec-type draft-mtp \
+        -c 512 -ngl 99 -t 8 --jinja \
+        --host 127.0.0.1 --port 8097 > "$LOG/mtp-server-md.log" 2>&1 &
+    local pid=$!
+    trap 'kill $pid 2>/dev/null || true' EXIT
+    for i in $(seq 1 90); do
+        curl -sf -m 2 http://127.0.0.1:8097/health >/dev/null && break
+        sleep 1
+    done
+    curl -s -m 60 http://127.0.0.1:8097/v1/chat/completions \
+        -H 'Content-Type: application/json' \
+        -d '{"model":"local","messages":[{"role":"user","content":"Say hello."}],"max_tokens":8,"temperature":0}' \
+        | tee "$LOG/mtp-server-md-response.json"
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    trap - EXIT
+}
+
 case "$stage" in
     setup) stage_setup ;;
     download) stage_download ;;
@@ -166,6 +190,7 @@ case "$stage" in
     vision) stage_vision ;;
     server) stage_server ;;
     mtp-server) stage_mtp_server ;;
+    mtp-server-md) stage_mtp_server_md ;;
     all)
         stage_setup
         stage_download
