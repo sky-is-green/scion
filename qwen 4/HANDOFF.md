@@ -53,7 +53,12 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 - Eval sets frozen at `qwen 4/eval/` (confirm 300, screen 90, vision 150,
   MTP 100 + identity 50) with a self-check suite.
 - PLE: the exporter streams the 20.48B Q4_0 table with the temp-file spool;
-  a 4-layer + PLE slice (14.95 GB) loads and generates on CPU.
+  the full 11.52 GB Q4_0 table loads in the 24.50 GB full-model GGUF.
+- Full-model gate passed on the candidate side: 24.50 GB / 41 blocks / 6
+  `nextn` / 7 PLE tensors; 4k 83 tok/s; 32k 77 tok/s; MTP 49.5% acceptance,
+  1.24x wall; vision at 8192.
+- GPU expert encode (`c820489`): 16.5x faster and byte-identical; 4-layer
+  export 28.6 s. The old CPU full export was 184 min and is retired.
 - Slice shard set for the cheap gate: `00011`, `00012`, `00013`, `00031`,
   `00032`, `00033` (~13.5 GB) covers a 4-layer text slice (0-3, includes
   layer 3 full attention), embed, head, MTP and vision. A 1-layer slice
@@ -68,14 +73,13 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 
 ## What is not ready
 
-- **Booking:** provider/GPU/region/rate deferred to pilot readiness; the `$60`
-  cap is approved, the booking is not.
-- No pod; no 60 GB download; no export run.
+- **Booking:** provider/GPU/region/rate deferred; the `$60` cap is approved,
+  the booking is not. Pilot + gate spent `$5.14` (balance `$4.33`).
+- **B0 reference runtime is blocked:** vLLM 0.34 pins `transformers<5.23`,
+  SGLang 1.0 pins 5.19, `qwen4_moe` needs 5.26; the 60.2 GB FP8 source also
+  exceeds 48 GB VRAM without CPU offload. Resolve before the full lane.
 - Tokenizer parity on the pod with the official processor is still unconfirmed.
-- `qwen4exp.cpp` `case 40` label and the 4-layer slice are untested on CUDA.
-- Full-model PLE load and MTP acceptance/speedup are unmeasured; local MTP
-  decode uses the gibberish 4-layer slice, so acceptance there is not
-  meaningful. The 4-layer PLE slice does load and generate.
+- Full body/PLE sweep, serving and training have not run.
 - Expert-type survival beyond the local Q6_K repack is unconfirmed at full
   size.
 - Strata Qwen4 support is not started; it is a separate engine project.
@@ -84,18 +88,18 @@ pilot/dry-run readiness. This is not a download or rent authorization.
 
 ## First five actions for the 35B project
 
-1. Run the full-model gate session: export 40 layers with `--ple q4_0 --mtp`,
-   load + PLE, MTP acceptance, vision and B0. Eval sets are frozen; see
-   `PILOT-NOTES.md` and `POD.md`.
-2. When pilot-ready, verify stock/rate against the `$60` formula, approve the
-   booking in writing, create a pod venv with torch for the pod GPU; clone
-   `scion-llama.cpp` `qwen4-pilot-local` (`9764170c0`) and `scion`
-   `scion-test` (`c6dca1e`); build `llama-quantize`, `llama-cli`,
+1. Resolve B0 (patched vLLM/SGLang, a Transformers 5.26 reference arm, or an
+   80 GB A100 B1) and record the decision. Eval sets are frozen; gate results
+   are in `PILOT-NOTES.md`.
+2. When B0 is resolved, verify stock/rate against the `$60` formula, approve
+   the booking in writing, create a pod venv with torch for the pod GPU;
+   clone `scion-llama.cpp` `qwen4-pilot-local` (`9764170c0`) and `scion`
+   `scion-test` (`c820489`); build `llama-quantize`, `llama-cli`,
    `llama-server`, `llama-mtmd-cli`; pin `transformers==5.26.0` and
-   `huggingface_hub>=2.4` for native `AutoModel`.
-3. Download the full source and stage `tokenizer-compat/` (including
-   `chat_template.jinja`); export the 40-layer ternary text+PLE+MTP GGUF and
-   the F16 mmproj.
+   `huggingface_hub>=2.4`.
+3. Download the full source, stage `tokenizer-compat/` and the `shards/`
+   symlinks, then export the 40-layer ternary text+PLE+MTP GGUF with
+   `--experts-device auto` and the F16 mmproj.
 4. Run the ternary text+PLE export with `--mtp`; verify 41 blocks (40 + MTP),
    256 experts, PLE layer 1, 128-wide rows, `nextn_predict_layers=1` and the
    geometry; then the F16 mmproj.

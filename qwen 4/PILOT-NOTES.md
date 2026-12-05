@@ -207,6 +207,64 @@ The 128-wide PLE path is now tested locally, not just in the exporter tests:
 This removes the PLE runtime-load risk for the slice. The full 40-layer
 model with PLE still needs the pod gate.
 
+## Full-model gate - 2026-12-05
+
+Pod `j71jpe2kdc9dsz`, L40S 48 GB, Secure, US-TX-4, 16 vCPU, 188 GB RAM,
+200 GB container disk, `$1.09/h`. Start 14:09 UTC, terminate 17:53 UTC
+(3h43m). Final spend **`$4.15`**, balance **`$4.33`**.
+
+What passed:
+
+- 57 GB source download (33 shards) in ~2 min; CUDA setup in 8 min.
+- Full export: **24.50 GB**, 41 blocks, 1,054 tensors, 6 `nextn`, 7 PLE
+  tensors, 32 `blk.40` tensors. Peak RSS 58.8 GB.
+- Full-model text at 4k: **83 tok/s**; the 32k context server loads and
+  generates at **77 tok/s**.
+- In-file MTP on 20 prompts: **558/1,128 drafts accepted = 49.5%**; wall
+  20.5 s with spec vs 25.4 s without on the same prompts -> **1.24x**.
+- Vision: mmproj 858 MB; image encode 589 ms; one frozen DocVQA item answers
+  correctly at `-c 8192` ("Sustainability Updates").
+- PLE: the full 11.52 GB Q4_0 table loads and the model generates.
+
+What failed / what the pilot missed:
+
+- The full export took **184 min** (11,043.9 s), of which **10,265 s (93%)**
+  was the expert encode. The pilot had already seen the 4-layer pod export
+  take >10 min versus 36 s local and logged it as "a separate performance
+  item, not a correctness failure". That was the wrong call: it cost
+  `$3.34` and dominated the gate. **New pilot rule:** a stage that is >5x
+  the local time or >10% of the session budget is a gate; fix it before
+  booking the full run.
+- Vision at `-c 2048` failed with "failed to find a memory slot for batch of
+  size 2048"; the image batch needs 2048 tokens. Use `-c 8192` for the
+  vision gate.
+- The MTP summary initially divided target-evaluated tokens by wall time,
+  which understated speculative throughput (47 vs 50 tok/s). Count
+  generated/completion tokens instead: 62.4 vs 50.3 tok/s -> 1.24x.
+
+The export fix (committed `c820489`):
+
+- expert dequant + Lloyd + `PTQ1_0` encode now runs on CUDA/ROCm by default
+  (`--experts-device auto`), with CPU fallback;
+- `_lloyd_scale` caches `g.abs()` across the 32 iterations;
+- measured on the pod: CPU 7.60 s vs CUDA 0.46 s for 24 expert matrices,
+  **16.5x**, and **0/5,505,024 byte differences**;
+- a 4-layer GPU export took **28.6 s** (3.39 GB, peak RSS 10.9 GB); its 106
+  common tensors (3.1 GB) are **byte-identical** to the CPU full export.
+
+Projected full GPU export: per-layer 7.1 s -> 40 layers ~5 min plus shared
+tensors/PLE/write, roughly 10-15 min instead of 184.
+
+B0 blocker (new, full-lane):
+
+- vLLM 0.34 (latest) pins `transformers<5.23`; SGLang 1.0 pins 5.19.
+  `qwen4_moe` requires Transformers 5.26 (vLLM 0.34 fails config validation;
+  transformers 5.22 does not know the type).
+- The 60.2 GB FP8 source also exceeds 48 GB VRAM without CPU offload.
+- The full lane needs one of: a runtime release that accepts Transformers
+  5.26, a Transformers/accelerate reference arm, or an 80 GB A100 B1 arm.
+  Do not book the full lane until B0 is resolved.
+
 ## Consequences for the pod pilot
 
 - Budget the **6-shard** slice (5 + `00013`), ~13.5 GB, not 9 GB.

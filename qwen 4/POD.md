@@ -1,9 +1,11 @@
 # Pod plan — Qwen4-35B-A3B Scion ternary
 
-**Status (2026-12-05): planning frozen; `$9` pilot done; MTP engine path green
-locally.** The `$60` full-lane cap is approved; the remaining **`$8.49`** is
-approved for the full-model gate session below. The pilot spent `$0.99` on the
-L40S and the pod was terminated. See `DECISIONS.md` and `PILOT-NOTES.md`.
+**Status (2026-12-05): planning frozen; pilot and full-model gate done; B0
+runtime is the remaining blocker.** The gate spent **`$4.15`** (balance
+**`$4.33`**): full export, PLE, 4k/32k text, MTP and vision pass; the reference
+FP8 baseline cannot load in the current vLLM/SGLang builds (see below). The
+pilot spent `$0.99`; all pods are terminated. See `DECISIONS.md` and
+`PILOT-NOTES.md`.
 
 ## Why a pod
 
@@ -104,17 +106,28 @@ full lane. The goal is to test the pod-only unknowns, not to run the sweep.
    VRAM (`~15 min`).
 5. MTP acceptance on `mtp100` (`~15 min`): draft acceptance, accepted tokens
    and tok/s with and without `--spec-type draft-mtp`.
-6. Vision: mmproj export + one frozen image (`~15 min`).
+6. Vision: mmproj export + one frozen image at `-c 8192` (`~15 min`); the
+   image batch needs 2048 tokens, so 2048 context fails.
 7. B0 FP8: install vLLM/SGLang in a separate venv and load
    `Qwen/Qwen4-35B-A3B-FP8`; one 16-token generation (`~45 min`). If it fails,
-   record the exact error; do not spend more than 45 min.
+   record the exact error; do not spend more than 45 min. **Result 2026-12-05:
+   blocked.** vLLM 0.34 pins `transformers<5.23`, SGLang 1.0 pins 5.19, and
+   `qwen4_moe` needs 5.26; the 60.2 GB FP8 source also exceeds 48 GB without
+   CPU offload. Resolve before the full booking.
 
 **Budget:** at L40S `$1.09/h`, 5 h is `~$5.5` plus disk; stop at **`$7`** spent
 or **6 h** elapsed. Copy artifacts before deleting the pod.
 
-**Pass/fail:** pass means (a) full export completes and loads, (b) MTP drafts
-and shows non-zero acceptance, (c) vision encodes, (d) either B0 loads or its
-failure is recorded. The body sweep still requires the full booking.
+**Result 2026-12-05:** (a) pass: 24.50 GB, 41 blocks, full PLE, 4k and 32k
+text; (b) pass: 49.5% acceptance (558/1128), 1.24x wall; (c) pass at 8192
+context; (d) blocked: no current vLLM/SGLang build accepts the Transformers
+version that knows `qwen4_moe`. The body sweep still requires the full booking
+and a B0 decision.
+
+**Performance gate (new):** before any booking, run a 4-layer export on the
+target pod with the exact production path. Require <=5 min and <=10% of the
+session budget. The GPU path does 4 layers in 28.6 s; the old CPU path took
+>10 min and consumed 93% of the gate.
 
 ## Stages
 
@@ -141,8 +154,10 @@ failure is recorded. The body sweep still requires the full booking.
 3. **Download** — `hf download Qwen/Qwen4-35B-A3B-FP8` to
    `$WORK/models-qwen4/qwen4-35b-fp8` (60.2 GB). Stage the tokenizer again.
 4. **Ternary text + PLE + MTP** — `qwen4exp_export.py --layers 40 --experts
-   ptq1_0 --body f16 --ple q4_0 --mtp`. Verify 41 blocks (40 + MTP), 256
-   experts, PLE layer 1 and `nextn_predict_layers=1`.
+   ptq1_0 --body f16 --ple q4_0 --mtp --experts-device auto`. Verify 41
+   blocks (40 + MTP), 256 experts, PLE layer 1 and
+   `nextn_predict_layers=1`. The GPU expert encode is the default; the CPU
+   path took 184 min and is no longer acceptable.
 5. **Vision** — `convert_hf_to_gguf.py --mmproj --outtype f16`.
 6. **MTP** — the Scion text export carries the in-file MTP block (`--mtp`).
    Verify acceptance with `llama-server --spec-type draft-mtp` (no `-md`);

@@ -1,9 +1,9 @@
 # Qwen4-35B evaluation protocol (frozen v1)
 
-**Status: frozen 2026-12-04; not run.** Freeze ids, prompts, sampling, caps and
-graders before any candidate is scored. The QFN 30-item screen is a reference,
-not the Qwen4 gate. See `DECISIONS.md` for the planning record and
-`EVAL-SETS.md` for the set construction/freeze checklist.
+**Status: sets frozen 2026-12-05; candidate gate run; B0 runtime blocked.**
+Freeze ids, prompts, sampling, caps and graders before any candidate is
+scored. The QFN 30-item screen is a reference, not the Qwen4 gate. See
+`DECISIONS.md`, `EVAL-SETS.md` and `qwen 4/eval/README.md`.
 
 ## 1. Baselines and arms
 
@@ -20,6 +20,11 @@ not, use **16k for both B0 and the candidate** and record the fallback before
 scoring. In that case the confirm-set completion cap is also 16k; the screen
 stays 16k. B1 is not a substitute for B0 unless B0 cannot load the Qwen4
 architecture in any reference runtime; record that as a blocker.
+
+**B0 status 2026-12-05:** blocked. vLLM 0.34 (latest) requires
+`transformers<5.23`; SGLang 1.0 requires 5.19; `qwen4_moe` requires 5.26.
+The 60.2 GB FP8 source also exceeds 48 GB VRAM without CPU offload. Do not
+run the confirm sweep until a reference runtime is chosen.
 
 Every arm uses the same prompts, seeds, caps and graders. B0 and the Scion
 arm must be run on the same frozen prompt set, preferably on the same day.
@@ -162,9 +167,12 @@ separate approval is given.
 
 ## 8. Execution checks (not open planning questions)
 
-1. Which reference runtime build loads Qwen4 FP8 (pin the version; vLLM then
-   SGLang).
+1. ~~Which reference runtime build loads Qwen4 FP8~~ **Answered negatively
+   2026-12-05:** vLLM 0.34 and SGLang 1.0 pin Transformers before
+   `qwen4_moe`; needs a patched runtime, a Transformers 5.26 reference arm, or
+   an 80 GB A100 B1 arm.
 2. Whether B0 fits 32k on the L40S; if not, the pre-registered 16k fallback.
+   On 48 GB the FP8 weights already need CPU offload.
 3. Official sets on the pod or a separate eval box; default is "same pod if
    budget remains, otherwise separate".
 4. The exact vision set/grader files; freeze before the vision gate.

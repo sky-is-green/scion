@@ -62,7 +62,26 @@ readiness; `$60` cap approved.**
 - Eval sets built and frozen (`qwen 4/eval/`): confirm 300, screen 90,
   vision 150, MTP 100 + identity 50; `test_eval_sets.py` passes 5/5.
 - New scripts: `make_slice_index.py`, `local_slice_pilot.sh`,
-  `pod_pilot.sh`.
+  `pod_pilot.sh`, `pod_full_gate.sh`.
+
+## Full-model gate (2026-12-05)
+
+Pod `j71jpe2kdc9dsz`, L40S 48 GB, US-TX-4, 16 vCPU, 188 GB RAM, 200 GB disk,
+`$1.09/h`; 3h43m; spend **`$4.15`**, balance **`$4.33`**.
+
+- Full export: 24.50 GB, 41 blocks, 1,054 tensors, 6 `nextn`, 7 PLE tensors,
+  PLE table loads. The CPU export took 184 min (93% expert encode), `$3.34`.
+- GPU expert encode fix (`c820489`): CPU 7.60 s vs CUDA 0.46 s for 24
+  matrices, **16.5x**, **0/5,505,024 byte differences**; a 4-layer GPU
+  export takes **28.6 s** and is byte-identical to the CPU full export on
+  106 common tensors (3.1 GB).
+- Text: 4k **83 tok/s**; 32k loads and generates at **77 tok/s**.
+- MTP: **49.5% acceptance** (558/1128), wall 20.5 s vs 25.4 s -> **1.24x**.
+- Vision: mmproj 858 MB, encode 589 ms, frozen DocVQA answers correctly at
+  `-c 8192`.
+- B0: **blocked**; vLLM 0.34 pins `transformers<5.23`, SGLang 1.0 pins 5.19,
+  `qwen4_moe` needs 5.26; the 60.2 GB FP8 source also exceeds 48 GB VRAM
+  without CPU offload.
 
 ## Runtime decision
 
@@ -78,25 +97,24 @@ readiness; `$60` cap approved.**
 
 ## Not started / blocked
 
-- **Full booking:** deferred to full-lane readiness; written go required. The
-  `$60` cap is approved; the `$9` pilot is spent ($0.99).
-- Pilot pod terminated; no 60.2 GB full source, no full export, no quant
-  sweep, no serving.
+- **Full booking:** deferred; written go required. The `$60` cap is
+  approved; pilot + gate spent `$5.14` of the `$9` sub-cap (balance `$4.33`).
+- **B0 runtime:** no current vLLM/SGLang build accepts the Transformers
+  version that knows `qwen4_moe`; resolve (patched runtime, Transformers
+  reference arm, or 80 GB A100 B1) before the full lane.
+- All pods are terminated; the full gate artifacts are in
+  `models-qwen4/gate-2026-12-05/`.
 - Tokenizer parity on the pod with the official processor.
-- **MTP:** engine path works on the 4-layer slice (in-file and `-md`); the
-  full-model acceptance/speedup measurement has not run.
-- Full-model PLE load: the 4-layer PLE slice loads, but the 40-layer model
-  with PLE has not run.
+- Full body/PLE sweep, serving and training have not run.
 - Strata Qwen4 port (separate project).
 - Loop core band/T/data and runtime route are a scope proposal only; separate
   approval.
 
 ## Next
 
-1. Run the full-model gate session on the pod (export + PLE load + MTP
-   acceptance + vision + B0) within the remaining `$8.49`; the local engine
-   path and eval sets are ready.
-2. If the gate passes, verify stock/rate against the `$60` formula, approve
-   the full booking in writing, then run the body sweep.
+1. Resolve the B0 reference runtime (patched vLLM/SGLang, Transformers
+   5.26 reference arm, or 80 GB A100 B1); record the decision before booking.
+2. Verify stock/rate against the `$60` formula, approve the full booking in
+   writing, then run the body sweep with the GPU export path.
 3. Keep the confirm/vision/MTP sets frozen; any change is a new protocol
    version.

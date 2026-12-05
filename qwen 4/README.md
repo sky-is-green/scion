@@ -39,6 +39,11 @@ without rediscovering the architecture or the Scion pipeline.
 - **Eval sets frozen.** `qwen 4/eval/`: confirm 300, screen 90, vision 150,
   MTP 100 + identity 50, official LCB-40, with graders and a 5-test freeze
   check.
+- **Full-model gate (2026-12-05).** 24.50 GB / 41 blocks / PLE loads; 4k
+  83 tok/s, 32k 77 tok/s; MTP 49.5% acceptance, 1.24x wall; vision at 8192.
+  GPU expert encode is 16.5x faster and byte-identical; 4-layer export 28.6 s.
+  B0 is blocked: current vLLM/SGLang pin Transformers before `qwen4_moe`.
+  Spend `$5.14` total, balance `$4.33`.
 - Source chosen: `Qwen/Qwen4-35B-A3B-FP8`, 60.2 GB, ungated, Apache-2.0.
 - **Nothing downloaded locally.** The pod downloads the source.
 - Scion exporter patched for Qwen4-35B GDN geometry:

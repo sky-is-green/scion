@@ -251,6 +251,9 @@ PY
 }
 
 stage_b0() {
+    # 2026-12-05: expected to fail until a reference runtime supports qwen4_moe.
+    # vLLM 0.34 pins transformers<5.23; SGLang 1.0 pins 5.19; qwen4_moe needs
+    # 5.26. The 60.2 GB FP8 source also exceeds 48 GB VRAM without CPU offload.
     if [ ! -x "$WORK/b0venv/bin/python" ]; then
         python3 -m venv "$WORK/b0venv"
         "$WORK/b0venv/bin/pip" install -q --upgrade pip
