@@ -145,6 +145,33 @@ Pod logs are in `models-qwen4/pod-pilot/pod-pilot-logs.tgz` locally.
 blocker; Q4-G2 cannot pass without an engine fix or a working in-file MTP
 implementation.
 
+## In-file MTP exporter (2026-12-05)
+
+The Scion exporter now has `--mtp`. It appends the 1-layer MTP/QSA block as
+`blk.L`, sets `nextn_predict_layers=1`, extends `attention.compress_ratios`,
+and writes the MTP experts, attention, hyper-connections and the six
+`blk.L.nextn.*` tensors (`enorm`, `hnorm`, `hc_head_norm/down/up`, `eh_proj`).
+
+Validation on the 4-layer slice:
+
+- `qwen4exp_export.py --layers 4 --mtp` produced a 3.39 GB GGUF with
+  **138 tensors**, **6 `nextn` tensors** and **32 `blk.4` tensors**.
+- The tensor set, names, shapes and dtypes match the converter's in-file MTP
+  output (`slice-4l-conv.gguf`) exactly.
+- The exporter still passes the 4-layer text and Q6_K tests.
+
+The llama.cpp in-file MTP path is still blocked, but the failure moved:
+
+- after the `build_inp_out_ids` zero-output fix, the server loads and the
+  first draft decode reaches `llm_graph_input_embd_h::set_input`;
+- it asserts `ubatch->embd_state` is set. Root cause: when the draft context
+  shares the target context (`is_mem_shared`, as the in-file MTP path does),
+  `common_speculative_impl_draft_mtp::process()` skips the batch/h-state setup
+  that the qwen4exp `graph_mtp` requires. Gemma4-style shared MTP does not need
+  it, Qwen4 does.
+- Next engine fix: populate `h`/`embd_state` for the qwen4exp in-file draft, or
+  avoid `is_mem_shared` for this architecture. The exporter side is ready.
+
 ## Consequences for the pod pilot
 
 - Budget the **6-shard** slice (5 + `00013`), ~13.5 GB, not 9 GB.

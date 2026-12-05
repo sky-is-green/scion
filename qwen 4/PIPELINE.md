@@ -131,6 +131,7 @@ $SCION_GPU_PYTHON moe/qwen4exp_export.py \
   --experts ptq1_0 \
   --body f16 \
   --ple q4_0 \
+  --mtp \
   --out "$WORK/models-qwen4/qwen4-35b-f16.gguf"
 ```
 
@@ -141,8 +142,9 @@ PyTorch model class. It must see the staged compat tokenizer.
   source; output ~25 GB.
 - It writes ternary experts, F16 body, and the Q4_0 PLE table.
 - The GDN geometry is config-driven (inner 4096, time rank 32, group 16).
-- Verify: `gguf_dump`/`gguf_header.py` reports 40 blocks, 256 experts, 8 used,
-  PLE layer 1, the correct hidden/head fields.
+- Verify: `gguf_dump`/`gguf_header.py` reports 41 blocks (40 trunk + 1 MTP),
+  256 experts, 8 used, PLE layer 1, `nextn_predict_layers=1`, and the correct
+  hidden/head fields.
 
 ## 4. Vision mmproj (F16)
 
@@ -161,28 +163,21 @@ $SCION_GPU_PYTHON "$WORK/scion-llama.cpp/convert_hf_to_gguf.py" \
 
 ## 5. MTP (1 layer, 2B)
 
-The MTP is a full QSA block, not the small 35B sidecar MLP. The converter route
-is resolved in code: `conversion/qwen4exp.py` has `supports_mtp_export = True`
-and `_MTP_EXTRA` mappings for `mtp.fc_embedding`, `mtp.fc_hidden` and
-`mtp.hyper_connection_mixer`; the Qwen4Moe patch aliases the architecture. Do
-not extend `qwen4exp_export.py` for the first run.
+The MTP is a full QSA block, not the small 35B sidecar MLP. The preferred route
+is now the **in-file MTP block** written by `qwen4exp_export.py --mtp`. It
+appends `blk.L` (L = trunk layers), sets `nextn_predict_layers=1` and writes
+the MTP experts/attention/hyper-connections and the six `blk.L.nextn.*`
+tensors. A 4-layer slice produced 138 tensors, 6 `nextn` tensors and 32
+`blk.L` tensors, with the same names/shapes as the converter's in-file MTP
+output. See `PILOT-NOTES.md`.
 
-The Scion text export (`qwen4-35b-f16.gguf`) is the target; it carries the trunk
-and PLE, no MTP block. Export only the draft:
-
-```bash
-$SCION_GPU_PYTHON "$WORK/scion-llama.cpp/convert_hf_to_gguf.py" "$Q4SRC" \
-  --outtype f16 --mtp \
-  --outfile "$WORK/models-qwen4/qwen4-35b-mtp-f16.gguf"
-```
-
-The MTP-only file carries no PLE table. Test `-md` with `llama-server`; if the
-fork's MTP path is incomplete, record it. The local slice pilot found it is
-**blocked**: the draft's `n_embd_out` (8192 for hc_count 4) does not match the
-target's `n_embd_nextn` (2048), and after the experimental width fix the server
-still crashes in `llm_graph_input_out_ids::set_input` on the first decode. The
-fallback is to extend the Scion exporter with an in-file MTP block, not to ship
-a non-ternary converter target. See `PILOT-NOTES.md`.
+The separate converter draft remains a fallback but is blocked: `--mtp` +
+`llama-server -md` hits the draft `n_embd_out` (8192) vs target
+`n_embd_nextn` (2048) assert, and after the experimental width patch it still
+crashes in `llm_graph_input_out_ids::set_input`. The in-file path currently
+gets further but crashes in `llm_graph_input_embd_h::set_input` because the
+shared-context MTP process does not populate `embd_state` for qwen4exp. That is
+the remaining engine fix; the exporter side is ready.
 
 llama.cpp carries the draft tokenizer in the GGUF, so the 3.8 `draft_vocab.bin`
 question does not apply. If Strata is ported later, build a fresh Qwen4 subset;

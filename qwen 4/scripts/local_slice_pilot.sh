@@ -51,9 +51,11 @@ stage_export() {
         export PYTHONPATH="$WORK/vendor/py:${PYTHONPATH:-}"
         export HIP_VISIBLE_DEVICES=""
         export CUDA_VISIBLE_DEVICES=""
+        extra=()
+        if [ "${EXPORT_MTP:-0}" = "1" ]; then extra+=(--mtp); fi
         "$PY" moe/qwen4exp_export.py \
             --model-dir "$SLICE" --layers "$LAYERS" --experts ptq1_0 \
-            --body f16 --ple none --out "$OUT"
+            --body f16 --ple none "${extra[@]}" --out "$OUT"
     ) 2>&1 | tee "$LOG/export.log"
 }
 

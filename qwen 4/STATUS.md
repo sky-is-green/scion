@@ -49,9 +49,10 @@ readiness; `$60` cap approved.**
 - Local: text 4l, Q6_K repack, and mmproj/vision CLI pass.
 - Pod: L40S CUDA build passes; 4-layer text generates at 225 tok/s; vision
   encodes in 28 ms; spend `$0.99`, balance `$8.49`, pod terminated.
-- MTP `-md` is blocked on CPU and CUDA: draft `n_embd_out` vs target
-  `n_embd_nextn` assert, then a null `out_ids` buffer on first decode. The
-  in-file MTP path also crashed on CPU. Q4-G2 needs engine work.
+- MTP `-md` is blocked on CPU and CUDA. The Scion exporter now writes an
+  in-file MTP block (`--mtp`) with the same layout as the converter; the
+  engine in-file path still needs the `embd_state`/shared-context fix. Q4-G2
+  needs engine work; the exporter side is ready.
 - Chat template must be copied to the model root; EOS needs 248044 too.
 - New patches: converter map, private-type validation; experimental MTP width.
 - New scripts: `make_slice_index.py`, `local_slice_pilot.sh`,
@@ -87,8 +88,8 @@ readiness; `$60` cap approved.**
 
 ## Next
 
-1. Fix the Qwen4 MTP path or write the in-file MTP exporter; do not start the
-   full lane until Q4-G2 can pass.
+1. Fix the Qwen4 engine in-file MTP `embd_state` path; the exporter side is
+   ready. Do not start the full lane until Q4-G2 can pass.
 2. Build and freeze `qwen4-hard-v1`; freeze the vision and MTP sets.
 3. When the full lane is MTP-ready, verify stock/rate against the `$60`
    formula, approve the booking in writing, then run the full slice gate.

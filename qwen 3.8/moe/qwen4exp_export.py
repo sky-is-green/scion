@@ -221,6 +221,9 @@ class Exporter:
         self.keep_shards = {s.strip() for s in
                             (getattr(args, "keep_shards", "") or "").split(",")
                             if s.strip()}
+        self.mtp = bool(getattr(args, "mtp", False))
+        if self.mtp and int(self.hp.get("mtp_num_hidden_layers", 0)) != 1:
+            raise SystemExit("--mtp: expected mtp_num_hidden_layers == 1")
         self.ple = getattr(args, "ple", "none")
         self.ple_layer = None
         self.ple_table_nbytes = 0
@@ -541,7 +544,75 @@ class Exporter:
             self.stats["out_bytes"] += data.nbytes
         del t, q, k
 
-    def export_layer_experts(self, writer, il: int):
+    def export_mtp(self, writer):
+        """Append the 1-layer MTP/QSA block as blk.L (in-file draft)."""
+        L = self.args.layers
+        prefix = "mtp.layers.0."
+        self._bid = L
+        jobs = ([j for j in LAYER_JOBS if j[0] not in GDN_ONLY]
+                + FULL_JOBS)
+        for suffix, tensor_enum, kind in jobs:
+            hf = prefix + suffix
+            t = self.read_hf_chunked(hf)
+            if (suffix == "mlp.shared_expert_gate.weight"
+                    and t.dim() == 2 and t.shape[0] == 1):
+                t = t.squeeze(0)
+            t = self.apply_v_reorder(hf, t)
+            data, raw = self.to_body(t, kind)
+            name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, tensor_enum)]
+            name = name.format(bid=L) + ".weight"
+            if raw is None:
+                writer.add_tensor(name, data)
+            else:
+                writer.add_tensor(name, data, raw_dtype=raw)
+            self.stats["out_bytes"] += data.nbytes
+            del t, data
+        self.export_indexer_split(writer, L, prefix)
+        self.export_layer_experts(writer, 0, prefix=prefix + "mlp.experts.",
+                                  block=L)
+
+        # nextn projections and the hyper-connection head mixer
+        extra = (
+            ("mtp.pre_fc_norm_embedding.weight", "NEXTN_ENORM", "f32", 1.0),
+            ("mtp.pre_fc_norm_hidden.weight", "NEXTN_HNORM", "f32", 1.0),
+            ("mtp.hyper_connection_mixer.hc_norm.weight",
+             "NEXTN_HC_HEAD_NORM", "f32", 1.0),
+            ("mtp.hyper_connection_mixer.input_mix_weight_down.weight",
+             "NEXTN_HC_HEAD_DOWN", "f16", 0.0),
+            ("mtp.hyper_connection_mixer.input_mix_weight_up.weight",
+             "NEXTN_HC_HEAD_UP", "f16", 0.0),
+        )
+        for hf, tensor_enum, kind, offset in extra:
+            t = self.read_hf_chunked(hf)
+            if offset:
+                t = t + offset
+            data, raw = self.to_body(t, kind)
+            name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, tensor_enum)]
+            name = name.format(bid=L) + ".weight"
+            if raw is None:
+                writer.add_tensor(name, data)
+            else:
+                writer.add_tensor(name, data, raw_dtype=raw)
+            self.stats["out_bytes"] += data.nbytes
+            del t, data
+
+        # eh_proj([e ; h_s]) = fc_embedding(e) + fc_hidden(h_s)
+        e = self.read_hf_chunked("mtp.fc_embedding.weight")
+        h = self.read_hf_chunked("mtp.fc_hidden.weight")
+        eh = torch.cat([e, h], dim=1)
+        data, raw = self.to_body(eh, "f16")
+        name = gguf.TENSOR_NAMES[gguf.MODEL_TENSOR.NEXTN_EH_PROJ].format(bid=L)
+        name += ".weight"
+        if raw is None:
+            writer.add_tensor(name, data)
+        else:
+            writer.add_tensor(name, data, raw_dtype=raw)
+        self.stats["out_bytes"] += data.nbytes
+        del e, h, eh, data
+        print(f"MTP: appended blk.{L} (nextn_predict_layers=1)", flush=True)
+
+    def export_layer_experts(self, writer, il: int, prefix: str | None = None,
+                             block: int | None = None):
         """MoE banks for one layer, streamed one expert at a time.
 
         Peak is one expert's fp8 (~25 MB) + one repack (~14 MB) + the
@@ -553,7 +624,10 @@ class Exporter:
 
         import numpy as np
         from qwen4exp_proxy import dequant_fp8_block as _dq
-        prefix = f"{HF_PREFIX}layers.{il}.mlp.experts."
+        if prefix is None:
+            prefix = f"{HF_PREFIX}layers.{il}.mlp.experts."
+        if block is None:
+            block = il
         n_exp = int(self.hp["num_experts"])
         kind = self.args.experts
         bufs = {"gate": [], "up": [], "down": []}
@@ -607,7 +681,7 @@ class Exporter:
             gguf_key = {"gate": "FFN_GATE_EXP", "up": "FFN_UP_EXP",
                         "down": "FFN_DOWN_EXP"}[proj]
             name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, gguf_key)]
-            name = name.format(bid=il) + ".weight"
+            name = name.format(bid=block) + ".weight"
             t0 = time.time()
             writer.add_tensor(name, raw, raw_dtype=qt)
             self.stats["write_s"] += time.time() - t0
@@ -634,6 +708,24 @@ class Exporter:
                 keys.append(f"{prefix}mlp.experts.{e}.{p}.weight")
         return keys
 
+    def _mtp_keys(self) -> list[str]:
+        prefix = "mtp.layers.0."
+        jobs = ([j for j in LAYER_JOBS if j[0] not in GDN_ONLY]
+                + FULL_JOBS)
+        keys = [prefix + suffix for suffix, _, _ in jobs]
+        keys.append(prefix + "self_attn.indexer.index_qk_proj.weight")
+        for e in range(int(self.hp["num_experts"])):
+            for p in ("gate_proj", "up_proj", "down_proj"):
+                keys.append(f"{prefix}mlp.experts.{e}.{p}.weight")
+        for hf in ("mtp.fc_embedding.weight", "mtp.fc_hidden.weight",
+                   "mtp.pre_fc_norm_embedding.weight",
+                   "mtp.pre_fc_norm_hidden.weight",
+                   "mtp.hyper_connection_mixer.hc_norm.weight",
+                   "mtp.hyper_connection_mixer.input_mix_weight_down.weight",
+                   "mtp.hyper_connection_mixer.input_mix_weight_up.weight"):
+            keys.append(hf)
+        return keys
+
     def _plan_shard_release(self) -> dict:
         """Last layer that reads each source shard (shared tensors -> layers)."""
         last: dict[str, int] = {}
@@ -643,6 +735,12 @@ class Exporter:
                     s = self.weight_map.get(kk)
                     if s is not None:
                         last[s] = il
+        if self.mtp:
+            for k in self._mtp_keys():
+                for kk in (k, k + "_scale_inv"):
+                    s = self.weight_map.get(kk)
+                    if s is not None:
+                        last[s] = self.args.layers + 1
         for hf, _, _ in SHARED_JOBS:
             for kk in (hf, hf + "_scale_inv"):
                 s = self.weight_map.get(kk)
@@ -739,9 +837,11 @@ class Exporter:
     def write_kv(self, writer):
         hp = self.hp
         L = self.args.layers
+        total = L + (1 if self.mtp else 0)
         w = writer
         w.add_type(gguf.GGUFType.MODEL)
-        w.add_name(f"qwen4exp {L}-layer export prototype ({self.args.experts})")
+        w.add_name(f"qwen4exp {L}-layer export prototype ({self.args.experts})"
+                   + (" + MTP" if self.mtp else ""))
         # gguf-py renamed the file-type enum entries; keep the legacy names
         # when present so the QFN path is unchanged, otherwise use TQ.
         ftype_cls = gguf.LlamaFileType
@@ -753,7 +853,9 @@ class Exporter:
         w.add_vocab_size(int(hp["vocab_size"]))
         w.add_context_length(int(hp.get("max_position_embeddings", 262144)))
         w.add_embedding_length(int(hp["hidden_size"]))
-        w.add_block_count(L)
+        w.add_block_count(total)
+        if self.mtp:
+            w.add_nextn_predict_layers(1)
         w.add_head_count(int(hp["num_attention_heads"]))
         w.add_head_count_kv(int(hp["num_key_value_heads"]))
         w.add_key_length(int(hp.get("head_dim", 256)))
@@ -778,6 +880,8 @@ class Exporter:
         ratios = [0 if self.layer_types[i] != "full_attention"
                   else int(hp.get("indexer_compress_ratio", 4))
                   for i in range(L)]
+        if self.mtp:
+            ratios.append(int(hp.get("indexer_compress_ratio", 4)))
         w.add_attention_compress_ratios(ratios)
         w.add_hyper_connection_count(int(hp["hc_count"]))
         w.add_hyper_connection_low_rank(int(hp["hc_lowrank"]))
@@ -873,6 +977,9 @@ class Exporter:
                 self.export_indexer_split(writer, il, prefix)
             self.export_layer_experts(writer, il)
             self._release_shards(il)
+        if self.mtp:
+            self.export_mtp(writer)
+            self._release_shards(self.args.layers + 1)
         for hf, tensor_enum, kind in SHARED_JOBS:
             t = self.read_hf_chunked(hf)
             t = self.apply_v_reorder(hf, t)
@@ -955,6 +1062,8 @@ def main():
                     help="unlink each source shard after its last tensor is "
                          "read; needed when mirror + output + spool exceed the "
                          "disk (re-download to restore; --keep-shards protects)")
+    ap.add_argument("--mtp", action="store_true",
+                    help="append the 1-layer MTP/QSA block as blk.L (in-file draft)")
     ap.add_argument("--ple", choices=["none", "q4_0"], default="none",
                     help="export the PLE layer's small tensors + n-gram table "
                          "(Q4_0 table, ~28.8 GB at 48 layers); default none "

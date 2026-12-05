@@ -23,7 +23,7 @@ head.
 | D7 | Body sweep | Q8_0 → Q6_K → Q5_K_M → Q4_K_M; screen each on 90; confirm the smallest passing body | stop descending at the first screen failure; at most two confirm runs; the quantize private-type patch is required |
 | D8 | PLE | Q4_0 default; Q2 only as an optional size experiment after Q4_0 passes | Q2 not required for Q4-G3; ship Q4_0 unless a measured trade is within the same tolerance |
 | D9 | Vision | F16 mmproj only; 150-item frozen set (50 OCR, 50 chart, 50 real-image) | fallback reference is F16 body + the same mmproj in llama.cpp |
-| D10 | MTP | converter `--mtp` draft; 100-prompt acceptance + 50-prompt identity | **`-md` is blocked on CPU and CUDA**; the in-file path also crashed on CPU; the experimental width patch is not sufficient |
+| D10 | MTP | **Scion exporter `--mtp` in-file block**; separate converter `-md` is a fallback | the in-file exporter matches the converter layout; the engine in-file path still needs the `embd_state`/shared-context fix. `-md` is blocked on CPU and CUDA. |
 | D11 | EOS | stop on `[248046, 248044]`; the PLE hash uses `248044` | the GGUF currently carries only 248046; add a stop for 248044 |
 | D12 | Tokenizer | stage `tokenizer-compat/` including `chat_template.jinja`; 100-prompt official parity, 0 mismatches | without the template, chat/vision CLI fails; repeat parity after the full download |
 | D13 | 40-layer label | apply `qwen4-40-layer-label.patch` | display-only; verify on the slice |

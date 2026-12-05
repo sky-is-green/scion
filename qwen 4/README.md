@@ -31,9 +31,10 @@ without rediscovering the architecture or the Scion pipeline.
   Booking is deferred to pilot/dry-run readiness; this is not a rent or
   download authorization.
 - **Local slice pilot done (2026-12-04).** 6-shard/13.5 GB download, 4-layer
-  text slice, Q6_K repack and vision CLI pass; MTP `-md` is blocked. See
-  `PILOT-NOTES.md`. New patches: converter map, private-type validation;
-  experimental MTP width.
+  text slice, Q6_K repack and vision CLI pass; MTP `-md` is blocked. Pod pilot
+  passed CUDA text/vision. The Scion exporter now writes an in-file MTP block
+  with `--mtp`; the remaining MTP blocker is the engine `embd_state` path. See
+  `PILOT-NOTES.md`.
 - Source chosen: `Qwen/Qwen4-35B-A3B-FP8`, 60.2 GB, ungated, Apache-2.0.
 - **Nothing downloaded locally.** The pod downloads the source.
 - Scion exporter patched for Qwen4-35B GDN geometry:

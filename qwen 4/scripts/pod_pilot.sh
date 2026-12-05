@@ -86,9 +86,11 @@ stage_export() {
     export SCION_QWEN4EXP_BIN="$BIN"
     export LLAMA_BIN="$BIN"
     export PYTHONPATH="$GGUF_PY:${PYTHONPATH:-}"
+    extra=()
+    if [ "${EXPORT_MTP:-0}" = "1" ]; then extra+=(--mtp); fi
     "$PY" moe/qwen4exp_export.py \
         --model-dir "$SLICE" --layers 4 --experts ptq1_0 \
-        --body f16 --ple none --out "$OUT" 2>&1 | tee "$LOG/export.log"
+        --body f16 --ple none "${extra[@]}" --out "$OUT" 2>&1 | tee "$LOG/export.log"
 }
 
 stage_mtp() {
