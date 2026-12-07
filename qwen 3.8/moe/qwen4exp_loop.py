@@ -372,12 +372,18 @@ class LoopAdapter(nn.Module):
             "config": model.config,
             "inputs_embeds": inputs_embeds,
             "attention_mask": attention_mask,
-            "cache": None,
+            "past_key_values": None,
             "position_ids": text_position_ids,
             "allow_is_causal_skip": False,
         }
+        try:
+            indexed_mask = create_causal_mask(**mask_kwargs)
+        except TypeError:
+            # transformers before the past_key_values rename spelled it `cache`
+            mask_kwargs["cache"] = mask_kwargs.pop("past_key_values")
+            indexed_mask = create_causal_mask(**mask_kwargs)
         masks = {
-            "indexed_attention": create_causal_mask(**mask_kwargs),
+            "indexed_attention": indexed_mask,
             "linear_attention": create_recurrent_attention_mask(**mask_kwargs),
         }
         conv_mask = masks.get("linear_attention")
@@ -416,7 +422,10 @@ class LoopAdapter(nn.Module):
             hidden = call(layer, hidden)
         self._active = False
         hidden = model.hyper_connection_mixer(hidden)
-        return MoeModelOutputWithPast(last_hidden_state=hidden, cache=None)
+        try:
+            return MoeModelOutputWithPast(last_hidden_state=hidden, past_key_values=None)
+        except TypeError:
+            return MoeModelOutputWithPast(last_hidden_state=hidden, cache=None)
 
     # ---- checkpoint I/O ----
     @torch.no_grad()
