@@ -238,6 +238,14 @@ class Exporter:
             ple_dir = getattr(args, "ple_shard_dir", "") or ""
             self.ple_shard_dir = Path(ple_dir) if ple_dir else self.shard_dir
             self.ple_handles: dict[str, object] = {}
+            self.ple_quant = self._ple_quant_type(self.ple)
+            self.ple_scale = getattr(args, "ple_scale", "lloyd")
+            want = getattr(args, "ple_device", "auto")
+            if want == "auto":
+                want = "cuda" if torch.cuda.is_available() else "cpu"
+            if want == "cuda" and not torch.cuda.is_available():
+                raise SystemExit("--ple-device cuda: torch.cuda is not available")
+            self.ple_device = torch.device(want)
         self.shard_last: dict[str, int] = {}
         if getattr(args, "release_shards", "none") != "none":
             self.shard_last = self._plan_shard_release()
@@ -334,6 +342,13 @@ class Exporter:
             out = (t.to(torch.float16).numpy(), None)
         elif kind == "q":
             if self.args.body == "f16":
+                out = (t.to(torch.float16).numpy(), None)
+            elif self.args.body == "q6_k" and t.shape[-1] % 256 == 0:
+                from gguf.quants import quantize as _gq
+                out = (_gq(t.float().numpy(), gguf.GGMLQuantizationType.Q6_K),
+                       gguf.GGMLQuantizationType.Q6_K)
+            elif self.args.body == "q6_k":
+                # Q6_K needs 256-wide rows; leave narrow tensors at f16
                 out = (t.to(torch.float16).numpy(), None)
             else:
                 out = (self.quantize_q8_0(t).numpy(),
@@ -452,6 +467,19 @@ class Exporter:
                 "head_vocab_sizes": sizes, "head_dim": head_dim,
                 "rows": rows}
 
+    @staticmethod
+    def _ple_quant_type(name: str):
+        m = {
+            "q4_0": gguf.GGMLQuantizationType.Q4_0,
+            "q8_0": gguf.GGMLQuantizationType.Q8_0,
+            "q2_0_g128": gguf.GGMLQuantizationType.Q2_0_G128,
+            "tq1_0_g128": gguf.GGMLQuantizationType.TQ1_0_G128,
+            "q4_0_g128": gguf.GGMLQuantizationType.Q4_0_G128,
+        }
+        if name not in m:
+            raise SystemExit(f"unsupported --ple type {name}")
+        return m[name]
+
     def ple_table_parts(self) -> list[tuple[int, str, str]]:
         """(index, tensor key, shard file) for the n-gram table, index order."""
         pref = f"{HF_PREFIX}layers.{self.ple_layer}.ple.ple_embedding."
@@ -463,41 +491,111 @@ class Exporter:
         parts.sort()
         return parts
 
-    def _iter_ple_table_bytes(self):
+    def _encode_ple_rows(self, rows):
+        """Encode a [m, head_dim] float32 torch tensor at self.ple_quant."""
         from gguf.quants import quantize
+        qtype = self.ple_quant
+        dev = self.ple_device
+        if qtype in (gguf.GGMLQuantizationType.Q4_0,
+                     gguf.GGMLQuantizationType.Q8_0):
+            return quantize(rows.numpy(), qtype).tobytes()
+        if qtype == gguf.GGMLQuantizationType.Q4_0_G128:
+            from q4_0_g128 import quantize_grouped_torch
+            raw, _ = quantize_grouped_torch(rows.to(dev))
+            return raw.reshape(-1, raw.shape[-1]).cpu().numpy().tobytes()
+        from qwen4exp_proxy import _encode_slice
+        codes, scales = _encode_slice(rows.to(dev), 128, self.ple_scale)
+        if qtype == gguf.GGMLQuantizationType.TQ1_0_G128:
+            q, hh, sc = ptq1_0.repack_bank_ptq1_0(codes, scales)
+            raw = ptq1_0.pack_block_bytes(q, hh, sc)
+        else:  # Q2_0_G128: [2-byte scale][32-byte 2-bit codes]
+            d8 = scales.view(torch.uint8).reshape(*scales.shape, 2)
+            raw = torch.cat([d8, codes.reshape(*codes.shape[:-1], 32)], dim=-1)
+        return raw.reshape(-1, raw.shape[-1]).cpu().numpy().tobytes()
+
+    def _iter_ple_table_bytes(self):
         pref = f"{HF_PREFIX}layers.{self.ple_layer}.ple.ple_embedding."
         scale_key = pref + "ngram_embedding.weight_scale"
         scale = self._ple_handle(
             self.weight_map[scale_key]).get_tensor(scale_key).float().reshape(())
-        qtype = gguf.GGMLQuantizationType.Q4_0
-        rows_seen = 0
+        mask = getattr(self, "ple_mask", None)
+        n_sel = getattr(self, "ple_n_selected", None)
+        head_dim = getattr(self, "ple_head_dim", 128)
+        n_heads = len(getattr(self, "ple_head_offsets", []))
+        sums = np.zeros((n_heads, head_dim), dtype=np.float64) if mask is not None else None
+        counts = np.zeros(n_heads, dtype=np.int64)
+        row_base = 0
+        emitted = 0
         for _, key, shard in self.ple_table_parts():
             t = self._ple_handle(shard).get_tensor(key)
-            rows_seen += t.shape[0]
             for a in range(0, t.shape[0], PLE_CHUNK_ROWS):
                 b = min(a + PLE_CHUNK_ROWS, t.shape[0])
-                rows = (t[a:b].float() * scale).numpy()
-                yield quantize(rows, qtype).tobytes()
+                rows = t[a:b].float() * scale
+                if mask is not None:
+                    m = torch.from_numpy(mask[row_base + a : row_base + b])
+                    if not bool(m.any()):
+                        continue
+                    keep = rows[m]
+                    if self.ple_fallback is None:
+                        ids = np.flatnonzero(mask[row_base + a : row_base + b]) + row_base + a
+                        heads = np.searchsorted(self.ple_head_offsets, ids, side="right") - 1
+                        fn = keep.numpy().astype(np.float64)
+                        for h in range(n_heads):
+                            hm = heads == h
+                            if hm.any():
+                                sums[h] += fn[hm].sum(axis=0)
+                                counts[h] += int(hm.sum())
+                    rows = keep
+                if rows.shape[0]:
+                    yield self._encode_ple_rows(rows)
+                    emitted += rows.shape[0]
+            row_base += t.shape[0]
             del t
-        if rows_seen != getattr(self, "ple_rows", rows_seen):
+        total_rows = row_base
+        if mask is not None:
+            if self.ple_fallback is not None:
+                fb = np.asarray(self.ple_fallback, dtype=np.float32)
+                if fb.shape != (n_heads, head_dim):
+                    raise SystemExit(
+                        f"ple fallback shape {fb.shape} != {(n_heads, head_dim)}")
+            else:
+                fb = (sums / np.maximum(counts[:, None], 1)).astype(np.float32)
+            yield self._encode_ple_rows(torch.from_numpy(fb))
+            emitted += n_heads
+        if emitted != getattr(self, "ple_rows", emitted) or total_rows != getattr(self, "ple_src_rows", total_rows):
             raise RuntimeError(
-                f"PLE table rows {rows_seen} != expected {self.ple_rows}")
+                f"PLE table emitted {emitted} of {self.ple_rows} rows "
+                f"(source {total_rows}, expected {self.ple_src_rows})")
 
     @staticmethod
-    def _ple_table_nbytes(rows: int, head_dim: int) -> int:
-        from gguf.quants import quantize
-        per32 = quantize(np.zeros((32, head_dim), dtype=np.float32),
-                         gguf.GGMLQuantizationType.Q4_0).nbytes
-        return rows // 32 * per32
+    def _ple_table_nbytes(rows: int, head_dim: int,
+                          qtype=gguf.GGMLQuantizationType.Q4_0) -> int:
+        block, size = gguf.GGML_QUANT_SIZES[qtype]
+        if head_dim % block != 0:
+            raise SystemExit(
+                f"PLE head_dim {head_dim} not divisible by {block} for {qtype}")
+        return rows * (head_dim // block) * size
 
     def export_ple(self, writer):
         """Small PLE tensors now; register the table for stream_ple_table."""
         il = self.ple_layer
         prefix = f"{HF_PREFIX}layers.{il}."
+        lora = None
+        lora_path = getattr(self.args, "ple_lora", "")
+        if lora_path:
+            lora = torch.load(lora_path, map_location="cpu", weights_only=False)
         for suffix, enum, kind in PLE_JOBS:
             t = self.read_hf_chunked(prefix + suffix)
             if suffix == "ple.conv1d.weight":
                 t = t.squeeze(1)
+            if lora is not None and suffix in ("ple.key_proj.weight",
+                                               "ple.value_proj.weight"):
+                tag = "key_proj" if "key_proj" in suffix else "value_proj"
+                d = lora[tag]
+                delta = (d["B"].float() @ d["A"].float()) * float(d["scale"])
+                t = t.float() + delta
+                print(f"PLE LoRA merged into {tag}: delta norm {delta.norm().item():.4f}",
+                      flush=True)
             t = self.apply_v_reorder(prefix + suffix, t)
             data, raw = self.to_body(t, kind)
             name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, enum)]
@@ -511,17 +609,61 @@ class Exporter:
             self.stats["out_bytes"] += data.nbytes
             del t, data
         v = self.ple_kv_values()
-        self.ple_rows = v["rows"]
+        self.ple_src_rows = v["rows"]
         self.ple_head_dim = v["head_dim"]
-        self.ple_table_nbytes = self._ple_table_nbytes(v["rows"], v["head_dim"])
-        print(f"PLE: layer {il}, table {v['rows']} x {v['head_dim']} Q4_0 "
+        self.ple_head_offsets = v["head_offsets"]
+        self.ple_fallback = None
+        mask_path = getattr(self.args, "ple_compact_mask", "")
+        if mask_path:
+            mask = np.load(mask_path)
+            if mask.shape != (v["rows"],):
+                raise SystemExit(
+                    f"ple compact mask {mask.shape} != ({v['rows']},)")
+            if mask.dtype != bool:
+                mask = mask.astype(bool)
+            self.ple_mask = mask
+            self.ple_n_selected = int(mask.sum())
+            n_heads = len(v["head_offsets"])
+            sel = np.flatnonzero(mask)
+            n_words = (v["rows"] + 31) // 32
+            bitmap = np.zeros(n_words, dtype=np.uint32)
+            np.bitwise_or.at(bitmap, sel >> 5,
+                             (np.uint32(1) << (sel & 31).astype(np.uint32)))
+            lut = np.array([bin(i).count("1") for i in range(256)],
+                           dtype=np.uint32)
+            word_pop = lut[bitmap.view(np.uint8).reshape(-1, 4)].sum(axis=1)
+            if int(word_pop.sum()) != self.ple_n_selected:
+                raise SystemExit(f"PLE bitmap popcount {int(word_pop.sum())} "
+                                 f"!= {self.ple_n_selected} selected")
+            prefix = np.zeros(n_words, dtype=np.uint32)
+            if n_words > 1:
+                np.cumsum(word_pop[:-1], out=prefix[1:])
+            fb_path = getattr(self.args, "ple_fallback", "")
+            if fb_path:
+                self.ple_fallback = np.load(fb_path).astype(np.float32)
+            writer.add_array("qwen4exp.ple.row_bitmap", bitmap)
+            writer.add_array("qwen4exp.ple.row_prefix", prefix)
+            print(f"PLE bitmap {bitmap.nbytes/1e6:.1f} MB + prefix "
+                  f"{prefix.nbytes/1e6:.1f} MB", flush=True)
+            del bitmap, prefix
+            self.ple_rows = self.ple_n_selected + n_heads
+            print(f"PLE compact: {self.ple_n_selected}/{v['rows']} selected "
+                  f"({100 * self.ple_n_selected / v['rows']:.2f}%), "
+                  f"+{n_heads} fallback rows", flush=True)
+        else:
+            self.ple_mask = None
+            self.ple_rows = v["rows"]
+        self.ple_table_nbytes = self._ple_table_nbytes(
+            self.ple_rows, v["head_dim"], self.ple_quant)
+        print(f"PLE: layer {il}, table {self.ple_rows} x {v['head_dim']} "
+              f"{self.ple} ({self.ple_scale}, {self.ple_device}) "
               f"-> {self.ple_table_nbytes / 1e9:.2f} GB", flush=True)
 
     def register_ple_table(self, writer):
         """Register the table last: its data is appended after the spool copy."""
         writer.add_tensor_info(PLE_TABLE, (self.ple_rows, self.ple_head_dim),
                                np.float16, self.ple_table_nbytes,
-                               raw_dtype=gguf.GGMLQuantizationType.Q4_0)
+                               raw_dtype=self.ple_quant)
 
     def stream_ple_table(self, writer):
         """Append the table bytes; the header already holds its info/offset."""
@@ -1056,7 +1198,7 @@ def main():
     ap.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--experts", choices=["ptq1_0", "pq2_0"], default="ptq1_0")
-    ap.add_argument("--body", choices=["f16", "q8_0"], default="f16")
+    ap.add_argument("--body", choices=["f16", "q8_0", "q6_k"], default="f16")
     ap.add_argument("--branches", default="none",
                     help="path to a trained branch+router checkpoint (.pt) to "
                          "embed as a single-file adapter; 'none' = no "
@@ -1089,10 +1231,25 @@ def main():
                          "disk (re-download to restore; --keep-shards protects)")
     ap.add_argument("--mtp", action="store_true",
                     help="append the 1-layer MTP/QSA block as blk.L (in-file draft)")
-    ap.add_argument("--ple", choices=["none", "q4_0"], default="none",
-                    help="export the PLE layer's small tensors + n-gram table "
-                         "(Q4_0 table, ~28.8 GB at 48 layers); default none "
-                         "keeps the calibration-floor no-PLE file")
+    ap.add_argument("--ple", choices=["none", "q4_0", "q4_0_g128", "q8_0", "q2_0_g128", "tq1_0_g128"],
+                    default="none",
+                    help="export the PLE layer's small tensors + n-gram table; "
+                         "q4_0 is the current release baseline, tq1_0_g128 the "
+                         "smallest ternary table, q2_0_g128 the 2-bit container")
+    ap.add_argument("--ple-scale", choices=["lloyd", "absmean"], default="lloyd",
+                    help="scale rule for the ternary PLE table")
+    ap.add_argument("--ple-device", choices=["auto", "cpu", "cuda"], default="auto",
+                    help="device for the ternary PLE encode; auto uses CUDA/ROCm")
+    ap.add_argument("--ple-compact-mask", default="",
+                    help="npy bool mask of table rows to keep; exports a "
+                         "compact table (selected + per-head fallback rows) and "
+                         "a qwen4exp.ple.row_map remap array")
+    ap.add_argument("--ple-lora", default="",
+                    help="optional torch .pt with key_proj/value_proj LoRA A/B/scale "
+                         "trained on the compact table; merged before export")
+    ap.add_argument("--ple-fallback", default="",
+                    help="optional npy float32 [n_heads, head_dim] fallback rows "
+                         "(default: per-head mean of the selected rows)")
     ap.add_argument("--ple-shard-dir", default="",
                     help="directory holding the n-gram table shards (default: "
                          "model-dir/shards; point it at a mirror that keeps "

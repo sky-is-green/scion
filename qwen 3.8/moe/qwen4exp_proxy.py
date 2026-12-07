@@ -79,6 +79,8 @@ import gc
 import json
 import math
 import os
+
+import numpy as np
 import re
 import sys
 import types
@@ -355,8 +357,21 @@ def patch_experts(group: int, model=None):
     each experts instance, shadowing the class patch; pass the loaded ``model``
     to rebind those instances too.
     """
-    from transformers.models.qwen4_exp.modeling_qwen4_exp import (
-        Qwen4ExpTextExperts)
+    experts_classes = []
+    try:
+        from transformers.models.qwen4_exp.modeling_qwen4_exp import (
+            Qwen4ExpTextExperts)
+        experts_classes.append(Qwen4ExpTextExperts)
+    except Exception:
+        pass
+    try:
+        from transformers.models.qwen4_moe.modeling_qwen4_moe import (
+            Qwen4MoeTextExperts)
+        experts_classes.append(Qwen4MoeTextExperts)
+    except Exception:
+        pass
+    if not experts_classes:
+        raise ImportError("no Qwen4 experts class found")
 
     def quantize_slice(w, group):
         """One-expert ternary quantization (no grad): the inference path.
@@ -400,35 +415,36 @@ def patch_experts(group: int, model=None):
             final_hidden_states.index_add_(0, token_idx, h.to(final_hidden_states.dtype))
         return final_hidden_states
 
-    if not getattr(Qwen4ExpTextExperts, "_q4exp_ternary_patch", False):
-        Qwen4ExpTextExperts._q4exp_original_forward = Qwen4ExpTextExperts.forward
-
+    def make_class_forward(cls):
         def forward(self, hidden_states, top_k_index, top_k_weights):
             if not getattr(self, "_ternary", False):
-                return Qwen4ExpTextExperts._q4exp_original_forward(
+                return cls._q4exp_original_forward(
                     self, hidden_states, top_k_index, top_k_weights)
             return ternary_forward(self, hidden_states, top_k_index, top_k_weights)
+        return forward
 
-        Qwen4ExpTextExperts.forward = forward
-        Qwen4ExpTextExperts._q4exp_ternary_patch = True
-
-    forward = Qwen4ExpTextExperts.forward
+    for cls in experts_classes:
+        if not getattr(cls, "_q4exp_ternary_patch", False):
+            cls._q4exp_original_forward = cls.forward
+            cls.forward = make_class_forward(cls)
+            cls._q4exp_ternary_patch = True
 
     if model is not None:
         for m in model.modules():
-            if not isinstance(m, Qwen4ExpTextExperts):
+            cls = type(m)
+            if cls not in experts_classes:
                 continue
             inner = m.__dict__.get("forward")
 
-            def make(inner):
+            def make(inner, cls=cls):
                 def f(self, *a, **k):
                     if not getattr(self, "_ternary", False):
                         return inner(*a, **k)
                     return ternary_forward(self, *a, **k)
                 return f
 
-            m.forward = (make(inner).__get__(m, type(m)) if inner is not None
-                         else forward.__get__(m, type(m)))
+            m.forward = (make(inner).__get__(m, cls) if inner is not None
+                         else cls.forward.__get__(m, cls))
 
 
 def _balanced_forward_q4(self, hidden_states):
@@ -488,14 +504,27 @@ def patch_router_balance(model, kind: str = "bias", cb_eta: float = 0.05,
     Bias arms persist ``balance_bias`` in the checkpoint (it is a ``.gate.``
     key, which ``save`` keeps), so eval must pass the same ``--balance``.
     """
-    from transformers.models.qwen4_exp.modeling_qwen4_exp import (
-        Qwen4ExpTextTopKRouter)
+    router_classes = []
+    try:
+        from transformers.models.qwen4_exp.modeling_qwen4_exp import (
+            Qwen4ExpTextTopKRouter)
+        router_classes.append(Qwen4ExpTextTopKRouter)
+    except Exception:
+        pass
+    try:
+        from transformers.models.qwen4_moe.modeling_qwen4_moe import (
+            Qwen4MoeTextTopKRouter)
+        router_classes.append(Qwen4MoeTextTopKRouter)
+    except Exception:
+        pass
+    if not router_classes:
+        raise ImportError("no Qwen4 router class found")
 
     if kind not in ("bias", "quantile", "zloss", "cb", "cbqb"):
         raise ValueError(f"kind must be a balancing arm, got {kind!r}")
     n = 0
     for m in model.modules():
-        if not isinstance(m, Qwen4ExpTextTopKRouter):
+        if not isinstance(m, tuple(router_classes)):
             continue
         if not getattr(m, "_balance_kind", None):
             if not hasattr(m, "balance_bias"):
@@ -1439,6 +1468,11 @@ class SparseNGramTable(nn.Module):
                              persistent=False)
         self.register_buffer("ids_sorted",
                              torch.zeros(0, dtype=torch.long), persistent=False)
+        self.register_buffer("row_index",
+                             torch.zeros(0, dtype=torch.long), persistent=False)
+        self.n_selected = -1
+        self.fallback: nn.Parameter | None = None
+        self._override: torch.Tensor | None = None
         self._recording = False
         self._seen: list[torch.Tensor] = []
 
@@ -1450,11 +1484,19 @@ class SparseNGramTable(nn.Module):
         self._seen = []
         self._recording = True
 
-    def stop_recording(self) -> torch.Tensor:
+    def stop_recording(self, ordered: bool = False) -> torch.Tensor:
         self._recording = False
         if not self._seen:
             return torch.zeros(0, dtype=torch.long)
-        return torch.unique(torch.cat(self._seen).long().cpu())
+        seen = torch.cat(self._seen).long().cpu()
+        return seen if ordered else torch.unique(seen)
+
+    def set_override(self, emb: torch.Tensor) -> None:
+        """Return ``emb`` directly instead of a table lookup (teacher pass)."""
+        self._override = emb
+
+    def clear_override(self) -> None:
+        self._override = None
 
     def set_rows(self, ids_sorted: torch.Tensor, rows: torch.Tensor) -> None:
         if rows.shape[0] != ids_sorted.numel():
@@ -1465,6 +1507,30 @@ class SparseNGramTable(nn.Module):
         # (both CUDA) -- a mixed pair fails inside searchsorted.
         self.ids_sorted = ids_sorted.long().to(self.rows.device)
 
+    def set_compact_rows(self, ids_sorted: torch.Tensor, selected_rows: torch.Tensor,
+                         selected: np.ndarray, head_offsets, fallback_rows) -> None:
+        """Keep only the selected rows; map the rest to per-head fallback rows.
+
+        ``selected_rows`` are the original rows for the True positions of
+        ``selected`` (aligned to ``ids_sorted[selected]``).  Unselected ids get
+        compact index ``n_selected + head``; the 16 fallback rows are trainable.
+        """
+        ids = ids_sorted.cpu().numpy()
+        sel = np.asarray(selected, dtype=bool)
+        if sel.shape != ids.shape:
+            raise ValueError("selected mask does not match the needed rows")
+        n_sel = int(sel.sum())
+        if selected_rows.shape[0] != n_sel:
+            raise ValueError(f"selected rows {selected_rows.shape[0]} != {n_sel}")
+        rank = np.cumsum(sel) - 1
+        head = np.searchsorted(np.asarray(head_offsets), ids, side="right") - 1
+        row_index = np.where(sel, rank, n_sel + head).astype(np.int64)
+        self.rows = selected_rows.to(self.out_dtype)
+        self.ids_sorted = ids_sorted.long().to(self.rows.device)
+        self.row_index = torch.from_numpy(row_index).to(self.rows.device)
+        self.n_selected = n_sel
+        self.fallback = nn.Parameter(fallback_rows.to(torch.float32).clone())
+
     def n_rows(self) -> int:
         return int(self.rows.shape[0])
 
@@ -1473,6 +1539,8 @@ class SparseNGramTable(nn.Module):
             self._seen.append(ids.reshape(-1).detach().cpu())
             return torch.zeros(*ids.shape, self.dim, dtype=self.out_dtype,
                                device=ids.device)
+        if self._override is not None:
+            return self._override
         if self.rows.shape[0] == 0:
             raise RuntimeError(
                 "PLE rows are not loaded; load the prefix with ple='rows' and "
@@ -1488,6 +1556,18 @@ class SparseNGramTable(nn.Module):
                 f"{missing.numel()} PLE rows are not loaded (e.g. "
                 f"{missing[:5].tolist()}); the row set must cover every window "
                 f"the forward will see")
+        if self.row_index.numel():
+            ridx = self.row_index[pos_c]
+            if self.fallback is None:
+                out = self.rows[ridx]
+            else:
+                is_fb = ridx >= self.n_selected
+                safe = ridx.clamp(max=max(self.n_selected - 1, 0))
+                fb_idx = (ridx - self.n_selected).clamp(min=0)
+                out = torch.where(is_fb.unsqueeze(-1),
+                                  self.fallback[fb_idx].to(self.rows.dtype),
+                                  self.rows[safe])
+            return out.reshape(*ids.shape, self.dim)
         return self.rows[pos_c].reshape(*ids.shape, self.dim)
 
 
@@ -1638,6 +1718,7 @@ def load_ple_rows(needed_ids: torch.Tensor, layer_idx: int, weight_map: dict,
 # 160).  Only the rows the training windows hash to are read, so the 28.8 GB
 # table is never materialised.
 _GGUF_TABLE_CACHE: dict[str, tuple[int, dict]] = {}
+_GGUF_KV_CACHE: dict[str, dict] = {}
 
 
 def _gguf_tensor_table(path: str | Path) -> tuple[int, dict]:
@@ -1678,6 +1759,29 @@ def _gguf_tensor_table(path: str | Path) -> tuple[int, dict]:
             else:
                 raise ValueError(f"{path}: unknown GGUF value type {t}")
 
+        def read_scalar(t: int):
+            fmt = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i",
+                   6: "<f", 7: "<B", 10: "<Q", 11: "<q", 12: "<d"}.get(t)
+            if fmt is None:
+                raise ValueError(f"{path}: unreadable GGUF scalar type {t}")
+            return struct.unpack(fmt, f.read(struct.calcsize(fmt)))[0]
+
+        def read_value(t: int):
+            if t in (0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12):
+                return read_scalar(t)
+            if t == 8:
+                n = struct.unpack("<Q", f.read(8))[0]
+                return f.read(n).decode("utf-8", "replace")
+            if t == 9:
+                at = struct.unpack("<I", f.read(4))[0]
+                n = struct.unpack("<Q", f.read(8))[0]
+                return [read_scalar(at) for _ in range(n)]
+            raise ValueError(f"{path}: unknown GGUF value type {t}")
+
+        kept = {"qwen4exp.ple.ngram_size", "qwen4exp.ple.heads_per_ngram",
+                "qwen4exp.ple.layer_multipliers", "qwen4exp.ple.head_offsets",
+                "qwen4exp.ple.head_vocab_sizes", "qwen4exp.ple.eos_token_id"}
+        kvs: dict = {}
         alignment = 32
         for _ in range(n_kv):
             key = read_str()
@@ -1689,6 +1793,8 @@ def _gguf_tensor_table(path: str | Path) -> tuple[int, dict]:
                     alignment = struct.unpack("<Q", f.read(8))[0]
                 else:
                     raise ValueError(f"{path}: general.alignment has type {vt}")
+            elif key in kept:
+                kvs[key] = read_value(vt)
             else:
                 skip_value(vt)
 
@@ -1703,7 +1809,31 @@ def _gguf_tensor_table(path: str | Path) -> tuple[int, dict]:
         header_end = f.tell()
         data_start = (header_end + alignment - 1) // alignment * alignment
     _GGUF_TABLE_CACHE[path] = (data_start, tensors)
+    _GGUF_KV_CACHE[path] = kvs
     return data_start, tensors
+
+
+def collect_ple_layout(gguf_path: str | Path) -> dict:
+    """Read the PLE head layout and table geometry from an exported GGUF."""
+    data_start, tensors = _gguf_tensor_table(gguf_path)
+    kv = _GGUF_KV_CACHE[str(Path(gguf_path))]
+    info = tensors.get("per_layer_token_embd.weight")
+    if info is None:
+        raise KeyError(f"{gguf_path}: per_layer_token_embd.weight is missing")
+    dims = info["dims"]
+    return {
+        "n_rows": int(dims[1]),
+        "head_dim": int(dims[0]),
+        "ngram_size": int(kv["qwen4exp.ple.ngram_size"]),
+        "heads_per_ngram": int(kv["qwen4exp.ple.heads_per_ngram"]),
+        "layer_multipliers": [int(x) for x in kv["qwen4exp.ple.layer_multipliers"]],
+        "head_offsets": [int(x) for x in kv["qwen4exp.ple.head_offsets"]],
+        "head_vocab_sizes": [int(x) for x in kv["qwen4exp.ple.head_vocab_sizes"]],
+        "eos_token_id": int(kv["qwen4exp.ple.eos_token_id"]),
+        "type": int(info["type"]),
+        "offset": int(info["offset"]),
+        "data_start": int(data_start),
+    }
 
 
 def _dequant_q4_0_row(raw: bytes, width: int) -> torch.Tensor:
@@ -1722,29 +1852,74 @@ def _dequant_q4_0_row(raw: bytes, width: int) -> torch.Tensor:
     return (vals * d).reshape(width)
 
 
+def _dequant_q4_0_g128_row(raw: bytes, width: int) -> torch.Tensor:
+    """GGML Q4_0_G128 row (type 147): 66-byte blocks, fp16 scale, 128 codes."""
+    if width % 128:
+        raise ValueError(f"Q4_0_G128 row width {width} is not a multiple of 128")
+    nblk = width // 128
+    if len(raw) != nblk * 66:
+        raise ValueError(f"Q4_0_G128 row: {len(raw)} bytes for {width} values")
+    b = torch.frombuffer(bytearray(raw), dtype=torch.uint8).reshape(nblk, 66)
+    d = b[:, :2].contiguous().view(torch.float16).to(torch.float32)
+    qs = b[:, 2:]
+    lo = (qs & 0x0F).to(torch.float32) - 8.0
+    hi = (qs >> 4).to(torch.float32) - 8.0
+    vals = torch.cat([lo, hi], dim=-1).reshape(nblk, 128)
+    return (vals * d).reshape(width)
+
+
 def load_ple_rows_gguf(needed_ids: torch.Tensor, gguf_path: str | Path,
                        layer_idx: int = 1, dtype=torch.bfloat16):
-    """Gather PLE rows for `needed_ids` from the Scion GGUF (Q4_0)."""
+    """Gather PLE rows for `needed_ids` from a Scion GGUF (Q4_0 or Q4_0_G128)."""
     data_start, tensors = _gguf_tensor_table(gguf_path)
     key = "per_layer_token_embd.weight"
     info = tensors.get(key)
     if info is None:
         raise KeyError(f"{gguf_path}: {key} is missing")
-    if info["type"] != 2:
-        raise ValueError(f"{gguf_path}: {key} is GGML type {info['type']}, expected Q4_0 (2)")
+    typ = info["type"]
+    if typ == 2:
+        row_bytes = (int(info["dims"][0]) // 32) * 18
+        decode = _dequant_q4_0_row
+    elif typ == 147:
+        row_bytes = (int(info["dims"][0]) // 128) * 66
+        decode = _dequant_q4_0_g128_row
+    else:
+        raise ValueError(f"{gguf_path}: {key} is GGML type {typ}, "
+                         "expected Q4_0 (2) or Q4_0_G128 (147)")
     dims = info["dims"]
     if len(dims) != 2:
         raise ValueError(f"{gguf_path}: {key} has dims {dims}")
     width, n_rows = int(dims[0]), int(dims[1])
-    row_bytes = (width // 32) * 18
+    if width % 128 == 0 and typ == 147:
+        pass
+    elif typ == 147:
+        raise ValueError(f"{gguf_path}: Q4_0_G128 width {width} not group-128 aligned")
     ids = torch.unique(needed_ids.long().cpu())
     if ids.numel() and (int(ids.min()) < 0 or int(ids.max()) >= n_rows):
         raise IndexError(f"{key}: ids [{int(ids.min())}, {int(ids.max())}] outside {n_rows} rows")
+    if typ == 147 and ids.numel() >= 1024:
+        # batch path: memmap the table, fancy-index the rows, vectorised decode
+        import numpy as _np
+        from q4_0_g128 import decode_np as _decode_g128
+        base = data_start + int(info["offset"])
+        mm = _np.memmap(gguf_path, dtype=_np.uint8, mode="r",
+                        offset=base, shape=(n_rows, row_bytes))
+        out = torch.empty((ids.numel(), width), dtype=dtype)
+        chunk = 131072
+        ids_np = ids.numpy()
+        for a in range(0, ids.numel(), chunk):
+            b = min(a + chunk, ids.numel())
+            blocks = _np.asarray(mm[ids_np[a:b]])
+            # decode_np expects [..., n_blocks, 66]; keep the row axis
+            dec = _decode_g128(blocks.reshape(-1, 1, row_bytes))
+            out[a:b] = torch.from_numpy(dec.reshape(-1, width)).to(dtype)
+        del mm
+        return ids, out
     out = torch.empty((ids.numel(), width), dtype=torch.float32)
     with open(gguf_path, "rb", buffering=0) as f:
         for j, rid in enumerate(ids.tolist()):
             f.seek(data_start + int(info["offset"]) + rid * row_bytes)
-            out[j] = _dequant_q4_0_row(f.read(row_bytes), width)
+            out[j] = decode(f.read(row_bytes), width)
     return ids, out.to(dtype)
 
 
@@ -1790,7 +1965,7 @@ def _q4_text_config(model_dir: Path):
     """
     from transformers import AutoConfig
     try:
-        cfg = AutoConfig.from_pretrained(str(model_dir))
+        cfg = AutoConfig.from_pretrained(str(model_dir), trust_remote_code=True)
         return getattr(cfg, "text_config", cfg)
     except Exception as exc:
         from transformers import Qwen4ExpTextConfig
@@ -2173,7 +2348,7 @@ def load_full(args):
     from transformers import AutoModelForImageTextToText, AutoTokenizer
     patch_indexer(fast=getattr(args, "fast_indexer", False))
     model_dir = Path(args.model_dir) if args.model_dir else MODEL
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     if getattr(args, "prefix_layers", 0):
         if getattr(args, "fp8", True):
             model, _, _, _ = load_fp8_prefix(
@@ -2192,7 +2367,7 @@ def load_full(args):
             mm[int(k) if k.strip().lstrip("-").isdigit() else k.strip()] = v.strip()
     model = AutoModelForImageTextToText.from_pretrained(
         str(model_dir), dtype=torch.bfloat16, device_map=args.device_map,
-        max_memory=mm)
+        max_memory=mm, trust_remote_code=True, use_kernels=False)
     if getattr(args, "force_gpu", False):
         force_gpu_placement(model, args.device)
         # On 48 GB cards auto-offload can leave the token table on the host
@@ -2441,7 +2616,7 @@ def stage_smoke(args):
         model.to(args.device)
     else:
         from transformers import AutoTokenizer
-        tok = AutoTokenizer.from_pretrained(str(model_dir))
+        tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
         data = windows(tok, 2, args.seq, 999, "wikitext")
         if args.fp8:
             # PLE layers in range need the rows the smoke windows hash to
@@ -2531,7 +2706,7 @@ def stage_compact_check(args):
     """
     from transformers import AutoTokenizer
     model_dir = Path(args.model_dir) if args.model_dir else MODEL
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     data = windows(tok, 1, args.seq, args.seed, args.split)
     ple_ids = torch.stack([data[i] for i in range(len(data))])
 
@@ -2559,7 +2734,7 @@ def stage_compact_check(args):
     gen = torch.Generator().manual_seed(int(args.seed))
     rec = make_record(t_logits, args, generator=gen)
     tv = rec["val"].to(args.device).float()
-    ti = rec["idx"].to(args.device)
+    ti = rec["idx"].to(args.device).long()
     w_t = rec["w"].to(args.device).float().reshape(-1) if "w" in rec else None
 
     model.train()
@@ -2586,7 +2761,7 @@ def stage_compact_check(args):
         m = rec["tidx"].shape[-1]
         tcond = tail_conditional_piece(
             logits[:, :-1].reshape(-1, logits.shape[-1]),
-            rec["tidx"].to(args.device).reshape(-1, m),
+            rec["tidx"].to(args.device).long().reshape(-1, m),
             rec["tlp"].to(args.device).float().reshape(-1, m),
             ti.reshape(-1, ti.shape[-1]), w_t,
             student_mass=w_s, student_lse=lse_s).mean()
@@ -2619,7 +2794,7 @@ def stage_qat_screen(args):
     from kld_eval import log_probs, kld_from_logprobs, top1_agreement
     from transformers import AutoTokenizer
     model_dir = Path(args.model_dir) if args.model_dir else MODEL
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     train_data = windows(tok, args.qat_train_windows, args.seq, 1001, args.split)
     eval_data = windows(tok, args.qat_eval_windows, args.seq, 999, "wikitext")
     if args.qat_eval_same:
@@ -2764,7 +2939,7 @@ def stage_ref(args):
     """Precompute teacher router refs for the in-run eval windows."""
     from transformers import AutoTokenizer
     model_dir = Path(args.model_dir) if args.model_dir else MODEL
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     data = windows(tok, 2, args.seq, 999, "wikitext")
     model, _ = load_full(args)
     ref = {}
@@ -2873,7 +3048,7 @@ def stage_train(args):
             with off_ctx:
                 logits = model_logits(model, ids)
                 lm = chunked_cross_entropy(logits[:, :-1], ids[:, 1:])
-            ti = rec["idx"].to(logits.device)
+            ti = rec["idx"].to(logits.device).long()
             tv = rec["val"].to(logits.device).float()
             s_sel = logits[:, :-1].gather(-1, ti).reshape(-1, ti.shape[-1])
 
@@ -2912,7 +3087,7 @@ def stage_train(args):
                 m = rec["tidx"].shape[-1]
                 tcond = tail_conditional_piece(
                     logits[:, :-1].reshape(-1, logits.shape[-1]),
-                    rec["tidx"].to(logits.device).reshape(-1, m),
+                    rec["tidx"].to(logits.device).long().reshape(-1, m),
                     rec["tlp"].to(logits.device).float().reshape(-1, m),
                     ti.reshape(-1, ti.shape[-1]), w_t,
                     student_mass=w_s, student_lse=lse_s).mean()
@@ -3105,7 +3280,7 @@ def load_resume_weights(model, path: str, args) -> int:
 def stage_eval(args):
     from transformers import AutoTokenizer
     model_dir = Path(args.model_dir) if args.model_dir else MODEL
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     data = windows(tok, args.eval_windows, args.seq, 999, "wikitext")
 
     patch_experts(args.group)
@@ -3268,7 +3443,7 @@ def stage_ple_ab(args):
     from transformers import AutoTokenizer
 
     model_dir = Path(args.model_dir) if args.model_dir else MODEL
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     data = windows(tok, args.eval_windows, args.seq, args.seed, args.split)
     ple_ids = torch.stack([data[i] for i in range(len(data))])
     freq_data = None
@@ -3430,7 +3605,7 @@ def stage_preflight(args):
     # loader + one forward on the prefix
     from transformers import AutoTokenizer
     import time
-    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     data = windows(tok, 1, min(args.seq, 128), 999, "wikitext")
     ple_ids = torch.stack([data[i] for i in range(len(data))])
     t_start = time.time()
@@ -3478,7 +3653,7 @@ def stage_preflight(args):
         t_start = time.time()
         full = AutoModelForImageTextToText.from_pretrained(
             str(model_dir), dtype=torch.bfloat16, device_map=args.device_map,
-            max_memory=mm)
+            max_memory=mm, trust_remote_code=True, use_kernels=False)
         report["native_load_s"] = round(time.time() - t_start, 1)
         banks = []
         for layer in text_layers(full):

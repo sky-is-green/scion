@@ -16,6 +16,7 @@ import gc
 import types
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -52,6 +53,8 @@ def load_compact_qfn(model_dir: str | Path, shard_dir: str | Path | None,
                      n_layers: int = 48, dense_device: str = "cuda:0",
                      expert_device: str = "cuda:1",
                      expert_gpu_layers: set[int] | None = None,
+                     expert_gpu0_count: int | None = None,
+                     compact_mask=None, fallback_rows=None,
                      group: int = 128, quant: str = "lloyd",
                      bank_cache: str | Path | None = None,
                      verbose: bool = True):
@@ -129,9 +132,21 @@ def load_compact_qfn(model_dir: str | Path, shard_dir: str | Path | None,
         layer = model.layers[layer_idx]
         tab = layer.ple.ple_embedding.ngram_embedding
         tab.out_dtype = torch.bfloat16
-        ids_sorted, rows = load_ple_rows_gguf(needed, ple_gguf, layer_idx=layer_idx,
-                                              dtype=torch.bfloat16)
-        tab.set_rows(ids_sorted, rows)
+        if compact_mask is not None:
+            sel = np.asarray(compact_mask)[needed.numpy()]
+            sel_ids = needed[torch.from_numpy(sel)]
+            _, sel_rows = load_ple_rows_gguf(sel_ids, ple_gguf, layer_idx=layer_idx,
+                                             dtype=torch.bfloat16)
+            emb = layer.ple.ple_embedding
+            tab.set_compact_rows(needed, sel_rows, sel,
+                                 emb.ngram_heads_offsets.cpu().numpy(),
+                                 fallback_rows)
+            print(f"PLE compact: {int(sel.sum())} selected / {needed.numel()} "
+                  f"needed rows, {tab.fallback.shape[0]} fallback rows", flush=True)
+        else:
+            ids_sorted, rows = load_ple_rows_gguf(needed, ple_gguf, layer_idx=layer_idx,
+                                                  dtype=torch.bfloat16)
+            tab.set_rows(ids_sorted, rows)
         if verbose:
             print(f"PLE layer {layer_idx}: {tab.n_rows()} rows", flush=True)
 
@@ -146,13 +161,16 @@ def load_compact_qfn(model_dir: str | Path, shard_dir: str | Path | None,
     full_map = _load_index(model_dir)
     if expert_gpu_layers is None:
         expert_gpu_layers = set(range(16, 32))
-    for layer_idx in plan["expert_layers"]:
+    for expert_i, layer_idx in enumerate(plan["expert_layers"]):
         banks = _expert_state(layer_idx, int(tcfg.num_experts),
                               int(tcfg.moe_intermediate_size), int(tcfg.hidden_size),
                               full_map, open_shard, torch.bfloat16)
         layer = model.layers[layer_idx]
         m = layer.mlp.experts
-        target = expert_device if layer_idx in expert_gpu_layers else "cpu"
+        if expert_gpu0_count is not None:
+            target = dense_device if expert_i < expert_gpu0_count else expert_device
+        else:
+            target = expert_device if layer_idx in expert_gpu_layers else "cpu"
         for name, attr in (("gate_up_proj", "_compact_gu"), ("down_proj", "_compact_dn")):
             w = banks[f"layers.{layer_idx}.mlp.experts.{name}"]
             cache_path = (Path(bank_cache) / f"L{layer_idx}_{name}_{group}_{quant}.pt"
