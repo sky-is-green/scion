@@ -808,19 +808,26 @@ class Exporter:
             self.stats["in_bytes"] += (g.numel() + u.numel() + d.numel())
             for proj, mat in (("gate", g), ("up", u), ("down", d)):
                 t0 = time.time()
-                codes, scales = _encode_slice(mat, 128, "lloyd")
-                if kind == "ptq1_0":
-                    q, hh, s = ptq1_0.repack_bank_ptq1_0(codes, scales)
-                    raw = ptq1_0.pack_block_bytes(q, hh, s)
+                if kind == "f16":
+                    raw = mat.to(torch.float16).cpu().numpy()
                 else:
-                    d8 = scales.view(torch.uint8).reshape(
-                        *scales.shape, 2)
-                    raw = torch.cat(
-                        [d8, codes.reshape(*codes.shape[:-1], 32)],
-                        dim=-1)
+                    codes, scales = _encode_slice(mat, 128, "lloyd")
+                    if kind == "ptq1_0":
+                        q, hh, s = ptq1_0.repack_bank_ptq1_0(codes, scales)
+                        raw = ptq1_0.pack_block_bytes(q, hh, s)
+                    else:
+                        d8 = scales.view(torch.uint8).reshape(
+                            *scales.shape, 2)
+                        raw = torch.cat(
+                            [d8, codes.reshape(*codes.shape[:-1], 32)],
+                            dim=-1)
+                    del codes, scales
                 t_exp += time.time() - t0
-                bufs[proj].append(raw.cpu().numpy() if use_dev else raw.numpy())
-                del codes, scales, raw
+                if kind == "f16":
+                    bufs[proj].append(raw)
+                else:
+                    bufs[proj].append(raw.cpu().numpy() if use_dev else raw.numpy())
+                del raw
             del g, u, d
         self.stats["quant_s"] += t_exp
         gc.collect()
@@ -834,13 +841,17 @@ class Exporter:
             # at g128).  The numeric ids are what the file carries.
             qt_cls = gguf.GGMLQuantizationType
             qt = (getattr(qt_cls, "PTQ1_0", qt_cls.TQ1_0_G128) if kind == "ptq1_0"
-                  else getattr(qt_cls, "PQ2_0", qt_cls.Q2_0_G128))
+                  else (None if kind == "f16"
+                        else getattr(qt_cls, "PQ2_0", qt_cls.Q2_0_G128)))
             gguf_key = {"gate": "FFN_GATE_EXP", "up": "FFN_UP_EXP",
                         "down": "FFN_DOWN_EXP"}[proj]
             name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, gguf_key)]
             name = name.format(bid=block) + ".weight"
             t0 = time.time()
-            writer.add_tensor(name, raw, raw_dtype=qt)
+            if kind == "f16":
+                writer.add_tensor(name, np.stack(bufs[proj], axis=0))
+            else:
+                writer.add_tensor(name, raw, raw_dtype=qt)
             self.stats["write_s"] += time.time() - t0
             self.stats["out_bytes"] += raw.nbytes
             del raw
@@ -1005,6 +1016,7 @@ class Exporter:
         ftype = {
             "ptq1_0": getattr(ftype_cls, "MOSTLY_PTQ1_0", ftype_cls.MOSTLY_TQ1_0),
             "pq2_0": getattr(ftype_cls, "MOSTLY_PQ2_0", ftype_cls.MOSTLY_TQ2_0),
+            "f16": ftype_cls.MOSTLY_F16,
         }[self.args.experts]
         w.add_file_type(ftype.value if hasattr(ftype, "value") else int(ftype))
         w.add_vocab_size(int(hp["vocab_size"]))
@@ -1197,7 +1209,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     ap.add_argument("--layers", type=int, default=2)
-    ap.add_argument("--experts", choices=["ptq1_0", "pq2_0"], default="ptq1_0")
+    ap.add_argument("--experts", choices=["ptq1_0", "pq2_0", "f16"], default="ptq1_0")
     ap.add_argument("--body", choices=["f16", "q8_0", "q6_k"], default="f16")
     ap.add_argument("--branches", default="none",
                     help="path to a trained branch+router checkpoint (.pt) to "
