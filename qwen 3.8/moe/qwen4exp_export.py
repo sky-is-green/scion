@@ -1120,6 +1120,14 @@ class Exporter:
         writer = gguf.GGUFWriter(
             str(self.args.out), ARCH,
             use_temp_file=use_temp_file)
+        if getattr(self.args, "mtp_only", False):
+            self.export_mtp(writer)
+            writer.write_header_to_file()
+            writer.write_kv_data_to_file()
+            writer.write_tensors_to_file()
+            writer.close()
+            print(f"MTP-only: wrote {self.args.out}", flush=True)
+            return
         self.write_kv(writer)
         self.write_tokenizer(writer)
         for il in range(self.args.layers):
@@ -1243,6 +1251,8 @@ def main():
                          "disk (re-download to restore; --keep-shards protects)")
     ap.add_argument("--mtp", action="store_true",
                     help="append the 1-layer MTP/QSA block as blk.L (in-file draft)")
+    ap.add_argument("--mtp-only", action="store_true",
+                    help="write only the MTP tensors (for splicing into an existing model)")
     ap.add_argument("--ple", choices=["none", "q4_0", "q4_0_g128", "q8_0", "q2_0_g128", "tq1_0_g128"],
                     default="none",
                     help="export the PLE layer's small tensors + n-gram table; "
