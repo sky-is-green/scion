@@ -730,6 +730,39 @@ def _encode_slice(wf: torch.Tensor, group: int, kind: str):
     return pack_ternary_codes(q), a16.squeeze(-1)
 
 
+def _encode_slice_lsq4(wf: torch.Tensor, group: int, iters: int = 8,
+                       weights: torch.Tensor | None = None):
+    """4-level Q2_0_G128 encode: codes {-1,0,1,2} with a least-squares scale.
+
+    The 2-bit codec can represent +2d; the shipped ternary Lloyd uses only
+    three levels. This encoder uses all four and solves the per-group scale
+    against the assigned levels. The fp16 scale round-trip is included.
+    ``weights`` is an optional per-input-channel importance vector (the
+    imatrix in_sum2 slice for one expert); it weights the scale solve.
+    """
+    shape = wf.shape
+    gv = wf.reshape(*shape[:-1], shape[-1] // group, group)
+    wv = None
+    if weights is not None:
+        wv = torch.as_tensor(weights, dtype=wf.dtype, device=wf.device).reshape(-1)
+        if wv.numel() != shape[-1]:
+            raise ValueError(f"weights length {wv.numel()} != last dim {shape[-1]}")
+        wv = wv.reshape(*([1] * (gv.dim() - 2)), gv.shape[-2], group)
+    d = gv.abs().amax(-1, keepdim=True).clamp_min(1e-8)
+    for _ in range(iters):
+        q = torch.clamp(torch.round(gv / d), -1, 2)
+        if wv is None:
+            num = (gv * q).sum(-1, keepdim=True)
+            den = (q * q).sum(-1, keepdim=True).clamp_min(1e-8)
+        else:
+            num = (wv * gv * q).sum(-1, keepdim=True)
+            den = (wv * q * q).sum(-1, keepdim=True).clamp_min(1e-8)
+        d = (num / den).clamp_min(1e-8)
+    d16 = d.half()
+    q = torch.clamp(torch.round(gv / d16.float().clamp_min(1e-12)), -1, 2)
+    return pack_ternary_codes(q), d16.squeeze(-1)
+
+
 def decode_ternary(codes: torch.Tensor, scales: torch.Tensor,
                    dtype: torch.dtype | None = None) -> torch.Tensor:
     """Decode packed 2-bit codes + fp16 group scales back to a dense tensor.

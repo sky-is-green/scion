@@ -50,7 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ptq1_0  # noqa: E402
 from qwen4exp_proxy import (MODEL as DEFAULT_MODEL_DIR,  # noqa: E402
                             dequant_fp8_block, unpack_ternary_codes,
-                            _encode_slice)
+                            _encode_slice, _encode_slice_lsq4)
 from scion_paths import QWEN4EXP_GGUF_PY  # noqa: E402
 
 GGUF_PY = str(QWEN4EXP_GGUF_PY)
@@ -207,6 +207,8 @@ class Exporter:
         self.stats = {"read_s": 0.0, "dequant_s": 0.0, "quant_s": 0.0,
                       "write_s": 0.0, "in_bytes": 0, "out_bytes": 0}
         self.experts_device = self._pick_experts_device()
+        self.expert_imatrix = (self._load_imatrix(args.expert_imatrix)
+                               if getattr(args, "expert_imatrix", "") else {})
         # linear-attention geometry (HF config names).
         self.nk = int(self.hp["linear_num_key_heads"])
         self.nv = int(self.hp["linear_num_value_heads"])
@@ -257,6 +259,20 @@ class Exporter:
             h = safe_open(self.shard_dir / shard, framework="pt", device="cpu")
             self.handles[shard] = h
         return h
+
+    @staticmethod
+    def _load_imatrix(path: str) -> dict[str, np.ndarray]:
+        """Load the .in_sum2 vectors from a llama-imatrix GGUF."""
+        import gguf as _gguf
+        r = _gguf.GGUFReader(path)
+        out: dict[str, np.ndarray] = {}
+        for t in r.tensors:
+            if t.name.endswith(".in_sum2"):
+                base = t.name[:-len(".in_sum2")]
+                out[base] = np.asarray(t.data, dtype=np.float32).reshape(-1)
+        if not out:
+            raise SystemExit(f"--expert-imatrix: no .in_sum2 tensors in {path}")
+        return out
 
     def _pick_experts_device(self) -> torch.device:
         """Device for the expert dequant/ternary encode.
@@ -811,11 +827,24 @@ class Exporter:
                 if kind == "f16":
                     raw = mat.to(torch.float16).cpu().numpy()
                 else:
-                    codes, scales = _encode_slice(mat, 128, "lloyd")
                     if kind == "ptq1_0":
+                        codes, scales = _encode_slice(mat, 128, "lloyd")
                         q, hh, s = ptq1_0.repack_bank_ptq1_0(codes, scales)
                         raw = ptq1_0.pack_block_bytes(q, hh, s)
                     else:
+                        wsums = None
+                        if self.expert_imatrix:
+                            base = f"blk.{il}.ffn_{proj}_exps.weight"
+                            sums = self.expert_imatrix.get(base)
+                            n_in = mat.shape[-1]
+                            if sums is not None and sums.size >= (e + 1) * n_in:
+                                wsums = torch.from_numpy(
+                                    sums[e * n_in:(e + 1) * n_in].copy())
+                        if getattr(self.args, "expert_quant", "lloyd") == "lsq4":
+                            codes, scales = _encode_slice_lsq4(
+                                mat, 128, weights=wsums)
+                        else:
+                            codes, scales = _encode_slice(mat, 128, "lloyd")
                         d8 = scales.view(torch.uint8).reshape(
                             *scales.shape, 2)
                         raw = torch.cat(
@@ -1218,6 +1247,12 @@ def main():
     ap.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--experts", choices=["ptq1_0", "pq2_0", "f16"], default="ptq1_0")
+    ap.add_argument("--expert-quant", choices=["lloyd", "lsq4"], default="lloyd",
+                    help="expert scale rule for pq2_0: 3-level Lloyd (shipped) "
+                         "or 4-level LSQ (uses the +2 code)")
+    ap.add_argument("--expert-imatrix", default="",
+                    help="imatrix GGUF with .in_sum2 entries; weights the lsq4 "
+                         "expert scale solve")
     ap.add_argument("--body", choices=["f16", "q8_0", "q6_k"], default="f16")
     ap.add_argument("--branches", default="none",
                     help="path to a trained branch+router checkpoint (.pt) to "
