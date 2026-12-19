@@ -87,6 +87,99 @@ class MoEWithCorrection(nn.Module):
         return self.mlp(x) + self.branch(x)
 
 
+def _build_lut_f32() -> torch.Tensor:
+    vals = []
+    for v in range(256):
+        x = v
+        ds = []
+        for _ in range(5):
+            ds.append(x % 3 - 1)
+            x //= 3
+        vals.append(ds[::-1])
+    return torch.tensor(vals, dtype=torch.float32)
+
+
+_LUT_F32 = _build_lut_f32()
+
+
+class FastFoldExperts(TrainableFoldExperts):
+    """Batched fast path for the frozen packed ternary experts.
+
+    Same math as TrainableFoldExperts (centered fold terms + row/col scales),
+    but: all 256 experts are unpacked at once with a float LUT (chunked, to
+    cap the gather buffer) and each layer's assignments are padded per expert
+    and evaluated with two bf16 torch.bmm calls. Layers with packed adapters
+    (layer 39) fall back to the exact per-expert float32 path.
+    """
+
+    def __init__(self, d, config, dev):
+        super().__init__(d, config, dev)
+        self.register_buffer("_lut", _LUT_F32.to(dev), persistent=False)
+
+    def _unpack_all(self, tag):
+        pack = getattr(self, f"{tag}_pack")
+        n = int(getattr(self, f"{tag}_n"))
+        shape = tuple(getattr(self, f"{tag}_shape"))
+        out = torch.empty((pack.shape[0], *shape), dtype=torch.bfloat16, device=pack.device)
+        flat = out.view(pack.shape[0], -1)
+        for s in range(0, pack.shape[0], 32):
+            p = pack[s:s + 32]
+            d = self._lut[p.long()].reshape(p.shape[0], -1)[:, :n]
+            flat[s:s + p.shape[0]] = d.to(torch.bfloat16)
+        return out
+
+    def forward(self, hidden_states, top_k_index, top_k_weights):
+        if self.has_ad:
+            return super().forward(hidden_states, top_k_index, top_k_weights)
+        T, H = hidden_states.shape
+        dev = hidden_states.device
+        K = top_k_index.shape[1]
+        G = self.num_experts
+        idx = top_k_index.reshape(-1)                       # [M]
+        counts = torch.bincount(idx, minlength=G)
+        max_n = int(counts.max().item())
+        offs = torch.zeros(G + 1, dtype=torch.long, device=dev)
+        offs[1:] = counts.cumsum(0)
+        order = torch.argsort(idx, stable=True)
+        e_sorted = idx[order]
+        tok_rep = torch.arange(T, device=dev).repeat_interleave(K)
+        tok_sorted = tok_rep[order]
+        w_sorted = top_k_weights.reshape(-1)[order].float()
+        starts = offs[:-1][e_sorted]
+        rank = torch.arange(idx.numel(), device=dev) - starts
+        slot = e_sorted * max_n + rank
+        tok_pad = torch.full((G * max_n,), T, dtype=torch.long, device=dev)
+        tok_pad[slot] = tok_sorted
+        w_pad = torch.zeros((G * max_n,), dtype=torch.float32, device=dev)
+        w_pad[slot] = w_sorted
+        x_ext = torch.cat([hidden_states, torch.zeros(1, H, device=dev, dtype=hidden_states.dtype)], 0)
+        x_pad = x_ext[tok_pad].view(G, max_n, H)
+
+        W_gu = self._unpack_all("gu")                       # [G, 1024, 2048] bf16
+        z = torch.bmm(x_pad * self.gu_col.to(torch.bfloat16)[:, None, :],
+                      W_gu.transpose(1, 2)).float()
+        z = z * self.gu_row[:, None, :]
+        if hasattr(self, "gu_fold_v"):
+            dot = (x_pad.float() * self.mu_x).sum(-1, keepdim=True) / self.mu_x_sq
+            z = z + dot * self.gu_fold_v[:, None, :]
+        gate, up = z.chunk(2, -1)
+        h = (self.act_fn(gate) * up).to(torch.bfloat16)     # [G, n, 512]
+        del W_gu, z, gate, up
+
+        W_dn = self._unpack_all("dn")                       # [G, 2048, 512] bf16
+        y = torch.bmm(h * self.dn_col.to(torch.bfloat16)[:, None, :],
+                      W_dn.transpose(1, 2)).float()
+        y = y * self.dn_row[:, None, :]
+        if hasattr(self, "dn_fold_v"):
+            d = (h.float() * self.mu_h[:, None, :]).sum(-1, keepdim=True) / self.mu_h_sq[:, None, None]
+            y = y + d * self.dn_fold_v[:, None, :]
+        del W_dn
+        y = y * w_pad.view(G, max_n, 1)
+        final_ext = torch.zeros((T + 1, H), dtype=torch.float32, device=dev)
+        final_ext.index_add_(0, tok_pad, y.reshape(-1, H))
+        return final_ext[:T].to(hidden_states.dtype)
+
+
 class DeltaRouter(nn.Module):
     """Top-k router with a trainable fp32 additive delta on its gate weight.
 
@@ -279,6 +372,10 @@ def main():
     ap.add_argument("--lr-half-at", type=int, default=0,
                     help="halve the LR once at this (local, resumed-run) step")
     ap.add_argument("--no-router", action="store_true")
+    ap.add_argument("--fast", action="store_true",
+                    help="use FastFoldExperts (batched padded bmm + bf16) instead of the per-expert loop")
+    ap.add_argument("--no-grad-ckpt", action="store_true",
+                    help="disable gradient checkpointing (faster, more activation memory)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--eval-n", type=int, default=8)
@@ -301,9 +398,10 @@ def main():
     tok = AutoTokenizer.from_pretrained(str(BF16), trust_remote_code=True)
 
     model = build_model(str(PACKED), True, dev, config)
+    ex_cls = FastFoldExperts if args.fast else TrainableFoldExperts
     for li, layer in enumerate(model.layers):
         d = torch.load(PACKED / f"layer{li:02d}.pack.pt", map_location="cpu")
-        ex = TrainableFoldExperts(d, config, dev)
+        ex = ex_cls(d, config, dev)
         del d
         layer.mlp.experts = ex
     model.requires_grad_(False)
@@ -320,7 +418,8 @@ def main():
     n_rt = sum(p.numel() for p in router_params)
     print(f"rank {args.rank} branch params {n_br/1e6:.1f}M router params {n_rt/1e6:.1f}M "
           f"window {args.window}", flush=True)
-    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    if not args.no_grad_ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.train()
 
     mixed = json.load(open(SEQS_MIXED))
