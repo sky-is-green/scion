@@ -10,6 +10,7 @@ pipeline_tag: text-generation
 tags:
 - ternary
 - 2-bit
+- tq1_0_g128
 - ptq1_0
 - gguf
 - llama-cpp
@@ -24,6 +25,13 @@ tags:
 > **Full research package:**
 > https://github.com/sky-is-green/scion/tree/scion-test/qwen%204/ternary-research-2026
 > (write-up, logs, code, runtime patch; data/checkpoints in the dataset repo linked below).
+
+> **Container names.** The expert container is **`TQ1_0_g128`** (legacy alias
+> `PTQ1_0`): Scion's `TQ1_0` base-3 packing at group size 128, GGUF type 143,
+> 28 bytes per 128 values. It is not upstream `TQ1_0` (type 34, g256, 54 bytes
+> per 256 values). Filenames carry `TQ1_0-g128` so the Hub's filename-derived
+> quant chip reads **`TQ1_0`**; the actual container is `TQ1_0_g128`.
+> See [`CONTAINER-NAMES.md`](https://github.com/sky-is-green/scion/blob/scion-test/docs/CONTAINER-NAMES.md).
 
 > **Research artifacts (2026-12), not releases.** These are the two best
 > endpoints of a post-hoc ternarization study on Qwen4-35B-A3B. Chat and
@@ -79,10 +87,10 @@ so the result can be checked without redoing the conversion.
 
 ## Highlights
 
-- **Native format, exact fold.** Expert banks are PTQ1_0 ternary blocks
+- **Native format, exact fold.** Expert banks are `TQ1_0_g128` ternary blocks
   (row scale in block `d`) with graph-side column pre-scale and a
   separate rank-1 fold epilogue. Merged re-quantization of codes+fold
-  (PTQ1_0 export, INT4/INT8, 9-level) was measured and rejected: it
+  (merged `PTQ1_0` export, INT4/INT8, 9-level) was measured and rejected: it
   destroys the model (Loom PPL 9.4–9.6 vs ~5.0 PyTorch).
 - **Centered conversion at 32k calibration is the sweet spot.** Wikitext
   PPL 4.989 (vs 6.041 at 8k; 64k worse), base arithmetic 19/20.
@@ -94,7 +102,7 @@ so the result can be checked without redoing the conversion.
   mixed-a05 (all-layer adapters, α=0.5, mixed reasoning+wikitext corpus)
   is the best MATH500 screen at 2/6.
 - **Custom runtime required.** These files load only in Loom's
-  `scion-native-ternary` branch (native MoE graph + PTQ1_0/TQ9_0 GPU
+  `scion-native-ternary` branch (native MoE graph + TQ1_0_g128/TQ9_0 GPU
   vec-dot kernels; decode 20.9 vs 5.7 tok/s CPU measured) with the Facet
   PLE table attached via `--ple`.
 
@@ -102,8 +110,8 @@ so the result can be checked without redoing the conversion.
 
 | file | size | contents |
 | :--- | ---: | :--- |
-| `scion-native-40l-distill-b10.gguf` | 12.96 GB | ternary base + EOS adapters + end-to-end distillation (blend 1.0). Best chat/arithmetic screens. |
-| `scion-native-40l-mixed-a05.gguf` | 14.76 GB | ternary base + all-layer reasoning adapters (α=0.5, mixed corpus). Best MATH500 screen (2/6). |
+| `scion-native-40l-distill-b10-TQ1_0-g128.gguf` | 12.96 GB | ternary base + EOS adapters + end-to-end distillation (blend 1.0). Best chat/arithmetic screens. |
+| `scion-native-40l-mixed-a05-TQ1_0-g128.gguf` | 14.76 GB | ternary base + all-layer reasoning adapters (α=0.5, mixed corpus). Best MATH500 screen (2/6). |
 | `SHA256SUMS.txt` | — | hashes for the two model files |
 
 Both files need the Facet PLE table (10.56 GB host shard, separate repo:
@@ -114,9 +122,9 @@ Download a model file and verify it:
 
 ```bash
 hf download SkyIsNotGreen/scion-qwen4-ternary-native \
-  --include 'scion-native-40l-distill-b10.gguf' \
+  --include 'scion-native-40l-distill-b10-TQ1_0-g128.gguf' \
   --include 'SHA256SUMS.txt' --local-dir .
-sha256sum -c SHA256SUMS.txt   # lists both files; ignores missing ones with a warning
+sha256sum -c --ignore-missing SHA256SUMS.txt   # verifies whichever of the two you downloaded
 ```
 
 Swap `distill-b10` for `mixed-a05` for the adapter variant.
@@ -128,13 +136,13 @@ Swap `distill-b10` for `mixed-a05` for the adapter variant.
 Clone [`loom-llama.cpp`](https://github.com/sky-is-green/loom-llama.cpp)
 branch **`scion-native-ternary`** and build HIP (ROCm) or CUDA per that
 repo. Stock llama.cpp and the HF GGUF viewer cannot load these files
-(custom `qwen4exp` arch, PTQ1_0 expert banks, fold epilogue graph).
+(custom `qwen4exp` arch, TQ1_0_g128 expert banks, fold epilogue graph).
 
 ### Step 2 - get the weights and the PLE table
 
 ```bash
 hf download SkyIsNotGreen/scion-qwen4-ternary-native \
-  --include 'scion-native-40l-distill-b10.gguf' --local-dir .
+  --include 'scion-native-40l-distill-b10-TQ1_0-g128.gguf' --local-dir .
 hf download SkyIsNotGreen/Facet-Qwen4-35B-A4B \
   --include 'Facet-Qwen4-35B-A4B-table-PLE.gguf' --local-dir .
 ```
@@ -143,7 +151,7 @@ hf download SkyIsNotGreen/Facet-Qwen4-35B-A4B \
 
 ```bash
 HIP_VISIBLE_DEVICES=1 llama-server \
-  -m scion-native-40l-distill-b10.gguf \
+  -m scion-native-40l-distill-b10-TQ1_0-g128.gguf \
   --ple Facet-Qwen4-35B-A4B-table-PLE.gguf \
   -c 49152 -ngl 99 -fa on --jinja --host 127.0.0.1 --port 1241
 ```
@@ -167,7 +175,7 @@ unless noted; full outputs are in the
 | hard AIME/HMMT (@8192, greedy) | 0/3 | 0/3 |
 
 - **Decode speed:** 20.9 tok/s on GPU vs 5.7 tok/s CPU fallback (native
-  PTQ1_0 vec-dot kernels), same top tokens as CPU.
+  TQ1_0_g128 vec-dot kernels), same top tokens as CPU.
 - **Bit-parity:** Loom logprobs match the PyTorch reference to ~0.01–0.1;
   the packed format round-trips exactly.
 - **Perplexity:** centered ternary base wikitext PPL 4.989 in PyTorch
@@ -193,8 +201,9 @@ unless noted; full outputs are in the
 
 - **Architecture string:** `qwen4exp`; `qwen4exp.expert_used_count = 8`
   in metadata.
-- **Expert banks:** PTQ1_0 blocks (ggml type 143) — base-3 ternary codes
-  with the row scale stored in the block. Group payload is 1.585 bpw.
+- **Expert banks:** `TQ1_0_g128` blocks (ggml type 143; legacy alias `PTQ1_0`) —
+  TQ1_0 base-3 ternary codes at group size 128 with the row scale stored in the
+  block (28 B per 128 values). Group payload is 1.585 bpw.
 - **Fold:** the rank-1 centering fold is **not** merged into the codes.
   Column pre-scale and the fold epilogue run in the graph as separate
   F32 side tensors, exactly as trained. An I32 index map per projection
@@ -206,7 +215,7 @@ unless noted; full outputs are in the
   not external LoRA files.
 - **TQ9_0 (type 144)** 9-level merged ternary exists in the runtime but
   is not used in these files: measured upgrades from merged
-  re-quantization were consistently worse than the exact PTQ1_0+fold form.
+  re-quantization were consistently worse than the exact TQ1_0_g128+fold form.
 
 ## Best Practices
 
