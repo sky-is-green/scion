@@ -7,7 +7,7 @@
 
 **Single-author Scion research, done on a homelab (two RX 7900 XT cards,
 one spare). Condensed public summary.**
-Full logs: `docs/LOG.md` (S1-001…069). Companion docs in `docs/`.
+Full logs: `docs/LOG.md` (S1-001…071). Companion docs in `docs/`.
 Data: https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data
 Model artifacts: https://huggingface.co/SkyIsNotGreen/scion-qwen4-ternary-native
 

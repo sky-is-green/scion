@@ -30,7 +30,7 @@ without rediscovering the architecture or the Scion pipeline.
 10. `OPEN-QUESTIONS.md` — the decisions the 35B project must make.
 11. `PLAN.md` — prep phases and the proposed 35B plan.
 
-## Current state (2026-12-04)
+## Current state (2026-12-04 prep snapshot — historical; results in ternary-research-2026/)
 
 - **Planning frozen.** `DECISIONS.md` records the `$60` all-in pod cap, the
   L40S 48 GB / A100 80 GB envelope, B0 on the same pod with FP8 vLLM/SGLang,

@@ -930,8 +930,10 @@ their results.
 
 ### 14.5 Known doc drift (fix when the owning file is next touched)
 
-- `scion/README.md` still says Qwen4 is "planning frozen; not executed". The
-  Qwen4 work is executed and S0/S1 are measured. Update that row to point here.
+- ~~`scion/README.md` still says Qwen4 is "planning frozen; not executed".~~
+  Fixed 2026-12-19 (S1-071): root README row now points here. The local
+  `qwen 4/README.md` prep section below the results banner remains a
+  2026-12-04 snapshot, kept as history.
 - The public `facet-repo` README and HF card pin Loom v1.0.1. Loom v1.1.1 is
   the unified engine for new work. Do not change public release docs without a
   release decision; record the version in the plan.
