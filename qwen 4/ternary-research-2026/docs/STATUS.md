@@ -91,24 +91,23 @@
 
 ## Next action
 
-1. **PAUSED (2026-12-19, user decision).** Post-hoc ternarization plateaued:
-   chat/EOS solved (distill-b10: heldout 24/24, arith 12/12), hard reasoning
-   ~0 across all variants (panel partial 0/56; MATH500 screen best 2/6).
-   User conclusion: an MoE not made for ternary cannot be fixed post-hoc;
-   the credible path is ternary training from the beginning (also easier to
-   fill training gaps as they appear), but pod-scale work is not currently
-   sustainable. R2 pilot/pod NOT started. Restart point: `SCION-R2-PLAN.md`
-   (local STE pilot gate) or a fresh ternary-from-scratch design. Best
-   artifacts kept: distill-b10 + mixed-a05 GGUFs, native runtime + GPU
-   kernels (Loom fork), caches/corpora/checkpoints. Disk: 250GB free.
-   Published: `sky-is-green/scion` (`qwen 4/ternary-research-2026/`, these
-   docs are canonical — local `qwen4-35b/` copies are mirrors synced from
-   here), HF dataset `SkyIsNotGreen/scion-qwen4-ternary-data` (incl.
-   `checkpoints/`), HF model repo `SkyIsNotGreen/scion-qwen4-ternary-native`.
-   Completing the partial panels on current artifacts (0/56 older model;
-   MATH500 subset 0/7 mixed-a05) is not worth the compute: screens already
-   establish the ceiling and a finished baseline would change no decision.
-   Revisit the panel only for a successor artifact.
+1. **LOCAL RESIDUAL-CORRECTION PILOT RUN (S1-075/076; local work resumed by user).**
+   Ported the proven Qwen3.8/FlashNext correction recipe to Qwen4: rank-64
+   residual-stream branches (attn out_proj + MoE block output) + fp32 router
+   deltas, trained with output-KD on mixed + hard2 (170k train tokens, 512
+   windows, ~3 h/epoch on the spare card, peak 16.6 GB). Epoch 0 (lr 1e-4
+   branch / 1e-5 router): held-out mixed KL 0.2715->0.1844, hard2 KL
+   0.5254->0.3010 (CE 0.650->0.333). Exported native GGUF (13.0 GB, f16
+   branches + trained routers); screens: smoke 6/6, heldout 23/24,
+   MATH500 3/6 stop / 1/6 correct (x=5), hard @8192 0/3 caps; PyTorch
+   cached screen cap1024 1/6 stop (same x=5 item). Behavior modest (between
+   distill-b10 and mixed-a05), hard reasoning unmoved. Epoch 1 not run
+   (paused at epoch boundary to gate). Export gotcha fixed: model_dir needs
+   symlinks shards/, vocab.json, merges.txt, tokenizer.json, chat_template.jinja.
+   Next local options: resume epoch 1 (~3 h, $0) to see if held-out trend
+   continues; rank 128/256 arm; native-fidelity gap 0.14-0.28 logits noted.
+   Files: s1/resid-corr-r64-lr1e4/, calib/train_resid_corr.py (+ build_hard2_seqs,
+   convert_resid_ckpt, parity_resid, screen_pytorch_resid).
 2. **E19 is closed negative.** Do not start E20 without a real-activation probe
    or a funded recovery plan.
 3. **Training plan:** `SCION-TRAINING-PLAN.md` proposes an own Apache-2.0

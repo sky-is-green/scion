@@ -7,7 +7,7 @@
 
 **Single-author Scion research, done on a homelab (two RX 7900 XT cards,
 one spare). Condensed public summary.**
-Full logs: `docs/LOG.md` (S1-001…071). Companion docs in `docs/`.
+Full logs: `docs/LOG.md` (S1-001…076). Companion docs in `docs/`.
 Data: https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data
 Model artifacts: https://huggingface.co/SkyIsNotGreen/scion-qwen4-ternary-native
 
@@ -26,9 +26,11 @@ ternary cannot be made reasoning-capable by post-hoc ternarization plus
 calibration-scale recovery.** The credible paths are (a) trit-unfreezing
 STE recovery at 10–30M-token scale, or (b) ternary training from the
 beginning. This repo contains the full evidence trail, the runtime, and
-the scoped plan for both. Research is paused: the remaining steps are
-lab-level budgets, out of reach on this homelab (see
-`docs/LAB-OUTREACH.md`).
+the scoped plan for both. Pod-scale work is paused (lab-level budgets,
+out of reach on this homelab; see `docs/LAB-OUTREACH.md`); local work
+resumed 2026-12-19 with the ported residual-correction pilot
+(S1-075/076: held-out KL halved, MATH500 screen 1/6 correct, hard still
+0/3).
 
 ## Headline numbers
 
