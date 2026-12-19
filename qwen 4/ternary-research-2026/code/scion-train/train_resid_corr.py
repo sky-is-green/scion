@@ -34,6 +34,7 @@ CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))
 sys.path.insert(0, str(WORK / "scion/qwen 3.8/moe"))
 
+from torch.utils.checkpoint import checkpoint  # noqa: E402
 from diag_freerun import build_model  # noqa: E402
 from train_distill_e2e import (  # noqa: E402
     TrainableFoldExperts, seq_loss, PACKED, BF16, TOPKDIR)
@@ -100,33 +101,50 @@ def _build_lut_f32() -> torch.Tensor:
 
 
 _LUT_F32 = _build_lut_f32()
+_LUT_BF16 = _LUT_F32.to(torch.bfloat16)
 
 
 class FastFoldExperts(TrainableFoldExperts):
     """Batched fast path for the frozen packed ternary experts.
 
-    Same math as TrainableFoldExperts (centered fold terms + row/col scales),
-    but: all 256 experts are unpacked at once with a float LUT (chunked, to
-    cap the gather buffer) and each layer's assignments are padded per expert
-    and evaluated with two bf16 torch.bmm calls. Layers with packed adapters
-    (layer 39) fall back to the exact per-expert float32 path.
+    Same math as TrainableFoldExperts (centered fold terms + row/col scales).
+    Assignments are padded per expert and evaluated with bf16 torch.bmm in
+    64-expert chunks; each chunk is wrapped in a non-reentrant checkpoint so
+    only one chunk's unpacked weights live in memory at a time (forward and
+    backward). Layers with packed adapters (layer 39) use the exact
+    per-expert float32 path.
     """
 
     def __init__(self, d, config, dev):
         super().__init__(d, config, dev)
-        self.register_buffer("_lut", _LUT_F32.to(dev), persistent=False)
+        self.register_buffer("_lut", _LUT_BF16.to(dev), persistent=False)
 
-    def _unpack_all(self, tag):
-        pack = getattr(self, f"{tag}_pack")
-        n = int(getattr(self, f"{tag}_n"))
-        shape = tuple(getattr(self, f"{tag}_shape"))
-        out = torch.empty((pack.shape[0], *shape), dtype=torch.bfloat16, device=pack.device)
-        flat = out.view(pack.shape[0], -1)
-        for s in range(0, pack.shape[0], 32):
-            p = pack[s:s + 32]
-            d = self._lut[p.long()].reshape(p.shape[0], -1)[:, :n]
-            flat[s:s + p.shape[0]] = d.to(torch.bfloat16)
-        return out
+    @staticmethod
+    def _unpack_chunk(lut, pack, n, shape):
+        c = pack.shape[0]
+        d = lut[pack.long()].reshape(c, -1)[:, :n]
+        return d.reshape(c, *shape)
+
+    def _chunk_math(self, x_c, lut, gu_pack, gu_n, gu_shape, gu_col, gu_row, gu_fold,
+                    dn_pack, dn_n, dn_shape, dn_col, dn_row, dn_fold, mu_x, mu_x_sq,
+                    mu_h, mu_h_sq):
+        gu = self._unpack_chunk(lut, gu_pack, gu_n, gu_shape)     # [C, 1024, 2048] bf16
+        z = torch.bmm(x_c * gu_col.to(torch.bfloat16)[:, None, :],
+                      gu.transpose(1, 2)).float()
+        z = z * gu_row[:, None, :]
+        if gu_fold is not None:
+            dot = (x_c.float() * mu_x).sum(-1, keepdim=True) / mu_x_sq
+            z = z + dot * gu_fold[:, None, :]
+        gate, up = z.chunk(2, -1)
+        h = (self.act_fn(gate) * up).to(torch.bfloat16)
+        dn = self._unpack_chunk(lut, dn_pack, dn_n, dn_shape)     # [C, 2048, 512] bf16
+        y = torch.bmm(h * dn_col.to(torch.bfloat16)[:, None, :],
+                      dn.transpose(1, 2)).float()
+        y = y * dn_row[:, None, :]
+        if dn_fold is not None:
+            dd = (h.float() * mu_h[:, None, :]).sum(-1, keepdim=True) / mu_h_sq[:, None, None]
+            y = y + dd * dn_fold[:, None, :]
+        return y
 
     def forward(self, hidden_states, top_k_index, top_k_weights):
         if self.has_ad:
@@ -153,30 +171,29 @@ class FastFoldExperts(TrainableFoldExperts):
         w_pad = torch.zeros((G * max_n,), dtype=torch.float32, device=dev)
         w_pad[slot] = w_sorted
         x_ext = torch.cat([hidden_states, torch.zeros(1, H, device=dev, dtype=hidden_states.dtype)], 0)
-        x_pad = x_ext[tok_pad].view(G, max_n, H)
 
-        W_gu = self._unpack_all("gu")                       # [G, 1024, 2048] bf16
-        z = torch.bmm(x_pad * self.gu_col.to(torch.bfloat16)[:, None, :],
-                      W_gu.transpose(1, 2)).float()
-        z = z * self.gu_row[:, None, :]
-        if hasattr(self, "gu_fold_v"):
-            dot = (x_pad.float() * self.mu_x).sum(-1, keepdim=True) / self.mu_x_sq
-            z = z + dot * self.gu_fold_v[:, None, :]
-        gate, up = z.chunk(2, -1)
-        h = (self.act_fn(gate) * up).to(torch.bfloat16)     # [G, n, 512]
-        del W_gu, z, gate, up
-
-        W_dn = self._unpack_all("dn")                       # [G, 2048, 512] bf16
-        y = torch.bmm(h * self.dn_col.to(torch.bfloat16)[:, None, :],
-                      W_dn.transpose(1, 2)).float()
-        y = y * self.dn_row[:, None, :]
-        if hasattr(self, "dn_fold_v"):
-            d = (h.float() * self.mu_h[:, None, :]).sum(-1, keepdim=True) / self.mu_h_sq[:, None, None]
-            y = y + d * self.dn_fold_v[:, None, :]
-        del W_dn
-        y = y * w_pad.view(G, max_n, 1)
+        gu_fold = self.gu_fold_v if hasattr(self, "gu_fold_v") else None
+        dn_fold = self.dn_fold_v if hasattr(self, "dn_fold_v") else None
         final_ext = torch.zeros((T + 1, H), dtype=torch.float32, device=dev)
-        final_ext.index_add_(0, tok_pad, y.reshape(-1, H))
+        C = 64
+        for e0 in range(0, G, C):
+            e1 = min(e0 + C, G)
+            Cc = e1 - e0
+            tp = tok_pad[e0 * max_n:e1 * max_n]
+            x_c = x_ext[tp].view(Cc, max_n, H)
+            y_c = checkpoint(
+                self._chunk_math, x_c, self._lut,
+                self.gu_pack[e0:e1], int(self.gu_n), tuple(self.gu_shape),
+                self.gu_col[e0:e1], self.gu_row[e0:e1],
+                None if gu_fold is None else gu_fold[e0:e1],
+                self.dn_pack[e0:e1], int(self.dn_n), tuple(self.dn_shape),
+                self.dn_col[e0:e1], self.dn_row[e0:e1],
+                None if dn_fold is None else dn_fold[e0:e1],
+                self.mu_x, self.mu_x_sq,
+                self.mu_h[e0:e1], self.mu_h_sq[e0:e1],
+                use_reentrant=False)
+            wp = w_pad[e0 * max_n:e1 * max_n].view(Cc, max_n, 1)
+            final_ext.index_add_(0, tp, (y_c * wp).reshape(-1, H))
         return final_ext[:T].to(hidden_states.dtype)
 
 
