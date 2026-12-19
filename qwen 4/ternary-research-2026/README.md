@@ -94,6 +94,10 @@ small 50/100, Facet quality 55/100 (frozen 100-item reasoning panel).
 ## Reproduce (essentials)
 
 Hardware used: 2× RX 7900 XT 20 GB (one card only), 30 GB RAM.
+
+> Scripts expect a `work/` tree rooted at `$SCION_WORK`
+> (default: relative `work/`).
+
 See `docs/SCION-TRAINING-PLAN.md` for the full pipeline and `code/` for
 scripts. Key entry points:
 
