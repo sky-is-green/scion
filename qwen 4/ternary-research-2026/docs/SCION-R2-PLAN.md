@@ -1,6 +1,7 @@
 # Scion R2 — trit-unfreezing recovery plan (option B)
 
-**Status:** scoped 2026-12-19, awaiting pod approval (nothing booked).
+**Status:** scoped 2026-12-19; paused — pod-scale work is not currently
+sustainable for me, and the local pilot has not been started.
 **Parent:** `SCION-TRAINING-PLAN.md` (R2 stage), `TERNARY-GSQ-DESIGN.md`,
 `EXTERNAL-TINKLING.md`. Evidence base: `LOG.md` S1-038…061.
 
@@ -20,7 +21,7 @@
   what worked was a *trained* ternary base + end-to-end distillation
   (codes frozen only in the distillation stage, scales/norms/LoRA trained,
   WiSE blend). Their base ternary was trained/distilled into the codes —
-  ours was post-hoc GPTQ. R2 closes exactly that gap.
+  mine was post-hoc GPTQ. R2 closes exactly that gap.
 - Pod is a compute accelerator, not a memory requirement
   (`SCION-TRAINING-PLAN.md` §1). Layer-major training fits the spare
   20 GB card; the pod buys throughput for the 10–30M-token scale.
@@ -40,7 +41,7 @@ Per layer, sequentially, one layer resident at a time:
   maps 1:1 to deployment — no fold approximation loss).
 - **STE:** straight-through gradients to latent weights; trits are
   `round(clamp(W/(row·col)))`-style ternary with learned scales
-  (binary/ternary STE as in our trainer patterns).
+  (binary/ternary STE as in the trainer patterns used here).
 - **Loss:** routed-expert output MSE vs BF16 teacher `y` on cached/
   streamed activations (teacher router choices, top-8 = deployment).
   Relative MSE per chunk, clip grads, AdamW.
@@ -76,11 +77,11 @@ and termination calibration, not capability creation.
 ## 3. Data (no eval contamination)
 
 Eval sets (never trained on): AIME 2025/2026, HMMT Feb 2024/2025,
-MATH500 (subset of MATH *test*), plus our held-out screens.
+MATH500 (subset of MATH *test*), plus my held-out screens.
 
 | slice | source | tokens (20M run) | notes |
 |---|---|---:|---|
-| reasoning traces | GSM8K train (7.5k, gold solutions reformatted w/ teacher traces), MATH **train** (7.5k, disjoint from MATH500 test), synthetic programmatic (our generators, scaled ×20 params ≈ 4k problems) | ~8M | teacher traces filtered correct; local + pod generation |
+| reasoning traces | GSM8K train (7.5k, gold solutions reformatted w/ teacher traces), MATH **train** (7.5k, disjoint from MATH500 test), synthetic programmatic (my generators, scaled ×20 params ≈ 4k problems) | ~8M | teacher traces filtered correct; local + pod generation |
 | general chat/instruct | UltraChat-200k sample, existing Facet traces (310 seqs) | ~5M | anchor, prevents factual drift (S1-051 lesson) |
 | code | Magicoder-OSS-Instruct-75k sample, local `code-eval.txt` | ~3M | T-Inkling used Magicoder too |
 | raw text | wikitext2-train, mixed-wikitext-code (local) | ~4M | LM anchor |

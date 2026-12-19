@@ -1,25 +1,29 @@
 # Post-hoc ternarization of Qwen4-35B-A3B: what works, what doesn't, and what's next
 
-**Scion research programme — condensed public summary.**
-Full logs: `docs/LOG.md` (S1-001…063). Companion docs in `docs/`.
+**Single-author Scion research, done on a homelab (two RX 7900 XT cards,
+one spare). Condensed public summary.**
+Full logs: `docs/LOG.md` (S1-001…069). Companion docs in `docs/`.
 Data: https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data
+Model artifacts: https://huggingface.co/SkyIsNotGreen/scion-qwen4-ternary-native
 
 ## TL;DR
 
-We ternarized Qwen4-35B-A3B (35B MoE, 3B active) post-hoc: centered
+I ternarized Qwen4-35B-A3B (35B MoE, 3B active) post-hoc: centered
 GPTQ ternary experts with real-activation calibration, rank-1 fold for
 export, base-3 packing (1.585 bpw payload), and a native Loom runtime
 that executes the exact ternary+fold semantics. The result is coherent,
 fast (GPU kernels, 21 tok/s decode measured), and **perfect on chat
 termination and arithmetic after EOS distillation** — but it does not
 converge on hard reasoning (AIME/HMMT/MATH500 ≈ 0–2/100 panel-style).
-Every post-hoc remedy we tried plateaus at the same ceiling. The
-evidence now points to one conclusion: **an MoE that was not trained
+Every post-hoc remedy I tried plateaus at the same ceiling. The
+evidence points to one conclusion: **an MoE that was not trained
 ternary cannot be made reasoning-capable by post-hoc ternarization plus
 calibration-scale recovery.** The credible paths are (a) trit-unfreezing
 STE recovery at 10–30M-token scale, or (b) ternary training from the
 beginning. This repo contains the full evidence trail, the runtime, and
-the scoped plan for both.
+the scoped plan for both. Research is paused: the remaining steps are
+lab-level budgets, out of reach on this homelab (see
+`docs/LAB-OUTREACH.md`).
 
 ## Headline numbers
 
@@ -34,8 +38,11 @@ the scoped plan for both.
 \* BF16 on the 200×512 harness; † Loom fixed-slice harness (Facet small
 5.37, PTQ1_0 exports 9.4–9.6 on the same harness). Panel bars: Facet
 small 50/100, Facet quality 55/100 (frozen 100-item reasoning panel).
+My partial panel runs (0/56 on an older model) are not completed to
+100: the screens above already establish the ceiling, and finishing
+the panel on these artifacts would not change any decision.
 
-## What we knocked down (negative results, all measured)
+## Negative results (all measured)
 
 1. **EOS failure is a ~2-logit decision flip, not a chasm.** Teacher-forced
    diagnostics (S1-035…037): BF16 teacher EOS rank-1 16/16 on Facet endings;
@@ -67,7 +74,7 @@ small 50/100, Facet quality 55/100 (frozen 100-item reasoning panel).
 8. **Decoding penalties** break verbatim loops but produce wandering, not
    answers. Sampling doesn't rescue termination either.
 
-## What does work (keep)
+## What works (keep)
 
 - Centered GPTQ ternary conversion + 32k real-activation calibration
   (PPL 4.989 vs 6.041 @8k; 64k worse — 32k is the sweet spot).
@@ -79,7 +86,18 @@ small 50/100, Facet quality 55/100 (frozen 100-item reasoning panel).
 - End-to-end distillation for chat/termination quality.
 - GPU kernels for the native types (decode 20.9 vs 5.7 tok/s CPU).
 
-## The programme we'd run with funding (see `docs/SCION-R2-PLAN.md`)
+## Artifacts
+
+- GGUFs (distill-b10, mixed-a05): HF model repo
+  `SkyIsNotGreen/scion-qwen4-ternary-native`. Run with the Loom
+  `scion-native-ternary` branch, expert_used_count default (8) from file
+  metadata.
+- Checkpoints (distill checkpoint, decision-score tensors):
+  dataset repo `checkpoints/`.
+- Runtime patch: `code/loom-patch/scion-native.patch`, also committed on
+  `sky-is-green/loom-llama.cpp` branch `scion-native-ternary`.
+
+## What I would run next, if funded (see `docs/SCION-R2-PLAN.md`)
 
 - **R2a:** layer-major STE trit-unfreezing from BF16 latents over
   10–30M tokens (GSM8K/MATH-train/synthetic/wikitext/code; eval sets
@@ -101,20 +119,21 @@ Hardware used: 2× RX 7900 XT 20 GB (one card only), 30 GB RAM.
 See `docs/SCION-TRAINING-PLAN.md` for the full pipeline and `code/` for
 scripts. Key entry points:
 
-- Calibration/conversion: `code/scion-train/calib/s1_full.py`, `pack_scion.py`
-- Full-body eval: `calib/build_full_ternary.py`, `diag_freerun.py`
-- EOS diagnostic: `calib/diag_eos.py`, `diag_eos_facet.py`
-- Recovery training: `calib/train_layerwise_packed.py`, `train_distill_e2e.py`
+- Calibration/conversion: `code/scion-train/s1_full.py`, `pack_scion.py`
+- Full-body eval: `code/scion-train/build_full_ternary.py`, `diag_freerun.py`
+- EOS diagnostic: `code/scion-train/diag_eos.py`, `diag_eos_facet.py`
+- Recovery training: `code/scion-train/train_layerwise_packed.py`, `train_distill_e2e.py`
 - Export: `qwen 3.8/moe/qwen4exp_export.py --scion-native [--fp16-layers …]` (in this repo)
-- Runtime: `code/loom-patch/` (apply to the Loom fork, build HIP/CUDA)
+- Runtime: `code/loom-patch/` (apply to the Loom fork, build HIP/CUDA), or
+  the `scion-native-ternary` branch of `sky-is-green/loom-llama.cpp`
 
 Data: https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data
-(panel/screen JSONLs, allocation picks, synthetic corpora).
+(panel/screen JSONLs, allocation picks, synthetic corpora, checkpoints).
 Eval sets themselves are not redistributed (AIME/HMMT/MATH500) — only
-our model outputs on them.
+model outputs on them, with prompt fields stripped.
 
 ## Prior art this builds on
 
 T-Inkling-2-Mini-Prime (TernaryNet base + distillation + LoopCD);
 GSQ-RCO (IST-DASLab sparse-bit allocation); Qwen4-35B-A3B (Alibaba);
-BitNet b1.58 ternary training; Facet IQ2/IQ3 (our released baselines).
+BitNet b1.58 ternary training; Facet IQ2/IQ3 (my released baselines).

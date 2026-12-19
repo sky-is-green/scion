@@ -1,12 +1,12 @@
 # Scoping note — what it would take to finish this properly
 
-**Status:** draft for user review (Dec 2026). Nothing sent or published.
+**Status:** published with the research bundle (Dec 2026). No ask attached.
 
 ## The honest summary
 
 Post-hoc ternarization of Qwen4-35B-A3B can be made to chat, terminate,
-and do arithmetic perfectly (all receipts in the bundle). It cannot be
-made to reason hard — we measured that eight different ways, and the
+and do arithmetic perfectly (receipts in the bundle). It cannot be
+made to reason hard — I measured that eight different ways, and the
 failure localizes to the ternary experts themselves. The remaining
 works are known and scoped below. They are also, plainly, **lab-level**:
 the compute and data budgets required are out of reach for one person
@@ -24,7 +24,7 @@ what was established cheaply and what the next steps actually cost.
 | Ternary-native student (3–8B) distilled from BF16 teacher | ~$10–50k | Ternary-native quality at small scale (cf. T-Inkling: 8 GB ≈ 17.8 GB Q4) |
 | Full reproducible programme across model families | grant-scale | The general result this project was probing for |
 
-## What has already been paid for (in homelab time)
+## What the homelab phase already paid for
 
 - Native ternary runtime + GPU kernels with bit-parity verification
 - Centered 32k GPTQ conversion (PPL 4.989) and base-3 packing (1.585 bpw)
@@ -34,13 +34,15 @@ what was established cheaply and what the next steps actually cost.
   the same months (see README)
 - A frozen panel protocol with baselines (Facet small 50/100,
   Facet quality 55/100) ready to grade any successor artifact
+- Published artifacts: two best GGUFs (HF model repo), distillation
+  checkpoint and decision scores (HF dataset `checkpoints/`)
 
 ## Who might care, and why
 
 Groups whose published work this touches directly: IST-DASLab (GSQ-RCO —
-our allocation results are the ternary analogue, with a negative result
+my allocation results are the ternary analogue, with a negative result
 for their error-energy signal), TernaryNet (the only working ternary
-MoE at this class; our runtime/format work is complementary), and
+MoE at this class; my runtime/format work is complementary), and
 university sparse-training/efficiency groups looking for scoped,
 reproducible programmes with public negative results.
 

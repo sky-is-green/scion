@@ -1,7 +1,8 @@
 # Qwen4 / Scion status
 
-**Updated:** 2026-12-14
-**Phase:** S1 ternary base + adapters + packing; full-body smoke next.
+**Updated:** 2026-12-19
+**Phase:** PAUSED and published (S1-063…069). Canonical copy: this file in
+`sky-is-green/scion` (`qwen 4/ternary-research-2026/docs/STATUS.md`).
 **Plan:** [`SCION-PLAN.md`](SCION-PLAN.md) is the single authoritative plan.
 **Rules:** `~/Desktop/system-rules.md` read this session.
 
@@ -100,6 +101,14 @@
    (local STE pilot gate) or a fresh ternary-from-scratch design. Best
    artifacts kept: distill-b10 + mixed-a05 GGUFs, native runtime + GPU
    kernels (Loom fork), caches/corpora/checkpoints. Disk: 250GB free.
+   Published: `sky-is-green/scion` (`qwen 4/ternary-research-2026/`, these
+   docs are canonical — local `qwen4-35b/` copies are mirrors synced from
+   here), HF dataset `SkyIsNotGreen/scion-qwen4-ternary-data` (incl.
+   `checkpoints/`), HF model repo `SkyIsNotGreen/scion-qwen4-ternary-native`.
+   Completing the partial panels on current artifacts (0/56 older model;
+   MATH500 subset 0/7 mixed-a05) is not worth the compute: screens already
+   establish the ceiling and a finished baseline would change no decision.
+   Revisit the panel only for a successor artifact.
 2. **E19 is closed negative.** Do not start E20 without a real-activation probe
    or a funded recovery plan.
 3. **Training plan:** `SCION-TRAINING-PLAN.md` proposes an own Apache-2.0
@@ -121,8 +130,7 @@
 
 ## Running jobs
 
-- None in this lane. A Hive game-bench recheck is running in another lane
-  (CPU/Playwright); no GPU inference process.
+- None. No GPU inference process.
 - No pods.
 
 ## Resource snapshot
