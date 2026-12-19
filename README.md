@@ -8,12 +8,21 @@ high-precision path for the rest of the body, and trains small corrections and
 loop adapters on the frozen model. It is not tied to one model family; each
 architecture gets its own top-level folder.
 
+> **Most recent work — read this first.**
+> [Post-hoc ternarization of Qwen4-35B-A3B](https://github.com/sky-is-green/scion/tree/scion-test/qwen%204/ternary-research-2026):
+> what works (native ternary runtime, perfect chat termination after
+> distillation), eight measured negative results, and why hard reasoning
+> still fails. Model files:
+> [HF `scion-qwen4-ternary-native`](https://huggingface.co/SkyIsNotGreen/scion-qwen4-ternary-native);
+> data and checkpoints:
+> [HF dataset](https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data).
+
 ## Current families
 
 | folder | model | state |
 |---|---|---|
 | [`qwen 3.8/`](qwen%203.8/README.md) | Scion Qwen3.8-Flash-Next 176B and Qwen3.8-35B-A3B releases, MTP drafters, corrections, QFN loop work | released / closed / superseded |
-| [`qwen 4/`](qwen%204/README.md) | Qwen4-35B-A3B ternary pipeline and loop-adapter preparation | **planning frozen; not executed** |
+| [`qwen 4/`](qwen%204/README.md) | Qwen4-35B-A3B prep dossier, plus the executed post-hoc ternarization study in [`qwen 4/ternary-research-2026/`](qwen%204/ternary-research-2026/README.md) | **executed and paused (2026-12)** |
 
 The shared method, runtime contract, negative register and platform notes live
 at the repo root and in [`docs/`](docs). Model-specific plans, configs,
@@ -63,11 +72,14 @@ docs/
   PLATFORM-SCOPE.md       backend support boundaries
   CONTAINER-NAMES.md      Scion GGUF types and block geometry
 qwen 3.8/                 released Qwen3.8-Flash-Next work
-qwen 4/                   Qwen4-35B-A3B prep dossier
+qwen 4/                   Qwen4-35B-A3B prep dossier + ternary-research-2026/
 ```
 
 ## Start here
 
+- **Qwen4 post-hoc ternarization study (most recent, most readable):**
+  [`qwen 4/ternary-research-2026/README.md`](qwen%204/ternary-research-2026/README.md)
+  — https://github.com/sky-is-green/scion/tree/scion-test/qwen%204/ternary-research-2026
 - **Released Qwen3.8 models, corrections, MTP, QFN loop:** [`qwen 3.8/README.md`](qwen%203.8/README.md)
 - **Qwen4-35B-A3B prep (architecture, pipeline, pod plan, loop scope):**
   [`qwen 4/README.md`](qwen%204/README.md)

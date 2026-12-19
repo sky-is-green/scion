@@ -8,16 +8,22 @@ language:
 - en
 pipeline_tag: text-generation
 tags:
-- gguf
-- llama.cpp
-- qwen4
-- moe
 - ternary
+- 2-bit
 - ptq1_0
+- gguf
+- llama-cpp
+- moe
+- qwen4
 - quantized
 - scion
 - research
+- 1.585bpw
 ---
+
+> **Full research package:**
+> https://github.com/sky-is-green/scion/tree/scion-test/qwen%204/ternary-research-2026
+> (write-up, logs, code, runtime patch; data/checkpoints in the dataset repo linked below).
 
 > **Research artifacts (2026-12), not releases.** These are the two best
 > endpoints of a post-hoc ternarization study on Qwen4-35B-A3B. Chat and

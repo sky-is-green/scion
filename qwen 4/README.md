@@ -3,6 +3,13 @@
 
 # 4 Qwen — Qwen4-35B prep dossier
 
+> **Start here for results:**
+> [`ternary-research-2026/`](ternary-research-2026/README.md) —
+> https://github.com/sky-is-green/scion/tree/scion-test/qwen%204/ternary-research-2026
+> The executed post-hoc ternarization study (Dec 2026): headline numbers,
+> eight measured negative results, native Loom runtime, artifacts on HF.
+> The dossier below is the earlier preparation record it superseded.
+
 **This folder is preparation only. It is not the Qwen4-35B project and does not
 run the 35B model.** The future 35B lane owns the pod, the export, the quant
 sweep, training and evals. This dossier gives it everything it needs to start

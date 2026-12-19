@@ -1,5 +1,10 @@
 # Post-hoc ternarization of Qwen4-35B-A3B: what works, what doesn't, and what's next
 
+> **You are here:** https://github.com/sky-is-green/scion/tree/scion-test/qwen%204/ternary-research-2026
+> Artifacts: [HF model repo](https://huggingface.co/SkyIsNotGreen/scion-qwen4-ternary-native) ·
+> [HF dataset + checkpoints](https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data) ·
+> [Loom runtime branch](https://github.com/sky-is-green/loom-llama.cpp/tree/scion-native-ternary)
+
 **Single-author Scion research, done on a homelab (two RX 7900 XT cards,
 one spare). Condensed public summary.**
 Full logs: `docs/LOG.md` (S1-001…069). Companion docs in `docs/`.
