@@ -58,6 +58,15 @@ sys.path.insert(0, str(GGUF_PY))
 import gguf  # noqa: E402
 from gguf.tensor_mapping import TensorNameMap  # noqa: E402
 
+# The scion fork's gguf-py does not expose these Scion type ids; the C++ side
+# uses 142/143. Add them to the writer's enum/size table so raw_dtype works.
+for _name, _id, _size in (("PTQ1_0", 143, 28), ("Q2_0_G128", 142, 34),
+                          ("TQ9_0", 144, 54)):
+    if not hasattr(gguf.GGMLQuantizationType, _name):
+        setattr(gguf.GGMLQuantizationType, _name, _id)
+    _member = getattr(gguf.GGMLQuantizationType, _name)
+    gguf.GGML_QUANT_SIZES.setdefault(_member, (128, _size))
+
 ARCH = "qwen4exp"
 HF_PREFIX = "model.language_model."
 
@@ -207,6 +216,35 @@ class Exporter:
         self.stats = {"read_s": 0.0, "dequant_s": 0.0, "quant_s": 0.0,
                       "write_s": 0.0, "in_bytes": 0, "out_bytes": 0}
         self.experts_device = self._pick_experts_device()
+        self.scion_dir = (Path(args.scion_dir)
+                          if getattr(args, "scion_dir", "") else None)
+        self.scion_native = bool(getattr(args, "scion_native", False))
+        self.scion_native_picks = {}
+        self.distill = None
+        self.norm_overrides = {}
+        if getattr(args, "distill_checkpoint", ""):
+            self.distill = torch.load(args.distill_checkpoint, map_location="cpu")
+            for k, v in self.distill.get("norms", {}).items():
+                self.norm_overrides["model.language_model." + k] = v
+            print(f"distill checkpoint: {len(self.norm_overrides)} norm overrides, "
+                  f"scales layers {len(self.distill.get('scales', {}))}, "
+                  f"lora {len(self.distill.get('lora', {}))}, "
+                  f"blend {getattr(args, 'distill_blend', 1.0)}", flush=True)
+        self.fp16_layers = {int(x) for x in (getattr(args, "fp16_layers", "") or "").split(",") if x.strip()}
+        if self.fp16_layers:
+            print(f"fp16 expert layers: {sorted(self.fp16_layers)}", flush=True)
+        if self.scion_native:
+            if self.scion_dir is None:
+                raise SystemExit("--scion-native needs --scion-dir")
+            picks_path = getattr(args, "scion_picks", "")
+            if picks_path:
+                picks = json.loads(Path(picks_path).read_text())
+                for layer, expert in picks.get("picks", []):
+                    self.scion_native_picks.setdefault(int(layer), set()).add(int(expert))
+            n_layers_native = int(args.layers)
+            print(f"scion native: picks {len(picks.get('picks', [])) if picks_path else 0} "
+                  f"across {len(self.scion_native_picks)} layers; layer {n_layers_native - 1} all-q9",
+                  flush=True)
         self.expert_imatrix = (self._load_imatrix(args.expert_imatrix)
                                if getattr(args, "expert_imatrix", "") else {})
         # linear-attention geometry (HF config names).
@@ -230,13 +268,13 @@ class Exporter:
         self.ple = getattr(args, "ple", "none")
         self.ple_layer = None
         self.ple_table_nbytes = 0
+        ple_layers = sorted({int(k.split(".layers.")[1].split(".")[0])
+                             for k in self.weight_map if ".ple." in k})
+        if len(ple_layers) != 1:
+            raise SystemExit(
+                f"--ple: expected exactly one PLE layer, got {ple_layers}")
+        self.ple_layer = ple_layers[0]
         if self.ple != "none":
-            ple_layers = sorted({int(k.split(".layers.")[1].split(".")[0])
-                                 for k in self.weight_map if ".ple." in k})
-            if len(ple_layers) != 1:
-                raise SystemExit(
-                    f"--ple: expected exactly one PLE layer, got {ple_layers}")
-            self.ple_layer = ple_layers[0]
             ple_dir = getattr(args, "ple_shard_dir", "") or ""
             self.ple_shard_dir = Path(ple_dir) if ple_dir else self.shard_dir
             self.ple_handles: dict[str, object] = {}
@@ -336,6 +374,21 @@ class Exporter:
         if (suffix == "mlp.gate.weight" and il in self.routers
                 and self.args.routers == "replace"):
             return self.routers[il].to(torch.float32)
+        if hf in self.norm_overrides:
+            ov = self.norm_overrides[hf]
+            blend = float(getattr(self.args, "distill_blend", 1.0))
+            if blend >= 1.0:
+                return ov.clone()
+            base = self.read_hf_chunked(hf).float()
+            return (base + blend * (ov.float() - base))
+        if self.distill is not None and suffix.startswith("self_attn.") and suffix.endswith(".weight"):
+            proj = suffix[len("self_attn."):-len(".weight")]
+            key = f"layers.{il}.self_attn.{proj}"
+            lora = self.distill.get("lora", {}).get(key)
+            if lora is not None:
+                base = self.read_hf_chunked(hf).float()
+                merged = base + (lora["B"].float() @ lora["A"].float()) * float(lora.get("alpha_over_r", 1.0)) * float(getattr(self.args, "distill_blend", 1.0))
+                return merged.to(base.dtype)
         return self.read_hf_chunked(hf)
 
     def quantize_q8_0(self, t: torch.Tensor) -> torch.Tensor:
@@ -592,6 +645,28 @@ class Exporter:
                 f"PLE head_dim {head_dim} not divisible by {block} for {qtype}")
         return rows * (head_dim // block) * size
 
+    def export_ple_conv(self, writer):
+        """Write the PLE conv/key/value tensors (external --ple table)."""
+        ple_layers = sorted({int(k.split(".layers.")[1].split(".")[0])
+                             for k in self.weight_map if ".ple." in k})
+        if len(ple_layers) != 1:
+            raise SystemExit(f"expected one PLE layer, got {ple_layers}")
+        il = ple_layers[0]
+        prefix = f"{HF_PREFIX}layers.{il}."
+        for suffix, enum, kind in PLE_JOBS:
+            t = self.read_hf_chunked(prefix + suffix)
+            if t.dim() == 3:
+                t = t.squeeze(1)
+            t = self.apply_v_reorder(prefix + suffix, t)
+            data, raw = self.to_body(t, kind)
+            name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, enum)]
+            name = name.format(bid=il) + ".weight"
+            if raw is None:
+                writer.add_tensor(name, data)
+            else:
+                writer.add_tensor(name, data, raw_dtype=raw)
+            self.stats["out_bytes"] += data.nbytes
+
     def export_ple(self, writer):
         """Small PLE tensors now; register the table for stream_ple_table."""
         il = self.ple_layer
@@ -807,6 +882,8 @@ class Exporter:
         kind = self.args.experts
         dev = self.experts_device
         use_dev = dev.type != "cpu"
+        if self.scion_dir is not None:
+            return self._export_scion_experts(writer, il, block)
         bufs = {"gate": [], "up": [], "down": []}
         t_exp = 0.0
 
@@ -886,6 +963,367 @@ class Exporter:
             del raw
         gc.collect()
 
+    def _export_scion_native_experts(self, writer, il: int, block: int | None = None):
+        """Native mixed-precision ternary experts.
+
+        T0 base bank: PTQ1_0 blocks (type 143) with block scale d = row scale;
+        per-expert column scale and fold vectors as side tensors (the fold
+        epilogue and column pre-scale live in the qwen4exp graph).
+        T1 q9 bank: TQ9_0 blocks (type 144, 54 B / 128: two base-3 trit planes
+        + fp16 group scale), merged base+fold(+adapters) weights.
+        Per-expert picks come from --scion-picks; the last layer is all-q9.
+        """
+        import gc
+        import sys
+
+        import numpy as np
+        import torch
+        calib = (Path(__file__).resolve().parents[3]
+                 / "scion-train-qwen4-2026-12/calib")
+        sys.path.insert(0, str(calib))
+        from ptq1_0 import pack_trits_ptq1_0, pack_block_bytes
+        from pack_scion import unpack_trits
+
+        if block is None:
+            block = il
+        path = self.scion_dir / f"layer{il:02d}.pack.pt"
+        d = torch.load(path, map_location="cpu")
+        n_exp = int(d["gu_pack"].shape[0])
+        n_ff = int(self.hp["moe_intermediate_size"])
+        n_embd = int(self.hp["hidden_size"])
+        n_layers = int(self.args.layers)
+        is_last = (il == n_layers - 1)
+        has_ad = bool(d.get("has_adapters", False))
+        qt_cls = gguf.GGMLQuantizationType
+        PTQ1 = getattr(qt_cls, "PTQ1_0")
+        TQ9 = getattr(qt_cls, "TQ9_0")
+
+        if il in getattr(self, "fp16_layers", set()):
+            # Exact BF16 experts as F16 tensors (standard graph path; no side tensors).
+            bf16_dir = Path("/home/penis/Desktop/work/models-qwen4/qwen4-35b-bf16")
+            bidx = json.loads((bf16_dir / "model.safetensors.index.json").read_text())["weight_map"]
+            from safetensors import safe_open as _so
+
+            def _bf16(key):
+                with _so(str(bf16_dir / bidx[key]), framework="pt", device="cpu") as f:
+                    return f.get_tensor(key)
+
+            gu_key = f"model.language_model.layers.{il}.mlp.experts.gate_up_proj"
+            dn_key = f"model.language_model.layers.{il}.mlp.experts.down_proj"
+            gu_w = _bf16(gu_key).to(torch.float16).numpy()
+            dn_w = _bf16(dn_key).to(torch.float16).numpy()
+            writer.add_tensor(f"blk.{il}.ffn_gate_up_exps.weight", np.ascontiguousarray(gu_w))
+            writer.add_tensor(f"blk.{il}.ffn_down_exps.weight", np.ascontiguousarray(dn_w))
+            self.stats["out_bytes"] += gu_w.nbytes + dn_w.nbytes
+            print(f"  layer {il}: FP16 exact experts ({gu_w.shape} + {dn_w.shape})", flush=True)
+            del d, gu_w, dn_w
+            return
+
+        mu_x = d["mu_x"].float()
+        mu_x_sq = (mu_x ** 2).sum().clamp_min(1e-12)
+        mu_h = d["mu_h"].float()
+        mu_h_sq = (mu_h ** 2).sum(-1, keepdim=True).clamp_min(1e-12)
+        gu_row_all = d["gu_row"]
+        gu_col_all = d["gu_col"]
+        dn_row_all = d["dn_row"]
+        dn_col_all = d["dn_col"]
+        if self.distill is not None and il in self.distill.get("scales", {}):
+            sc = self.distill["scales"][il]
+            _blend = float(getattr(self.args, "distill_blend", 1.0))
+            if _blend >= 1.0:
+                gu_row_all, gu_col_all = sc["gu_row"], sc["gu_col"]
+                dn_row_all, dn_col_all = sc["dn_row"], sc["dn_col"]
+            else:
+                gu_row_all = d["gu_row"].float() + _blend * (sc["gu_row"].float() - d["gu_row"].float())
+                gu_col_all = d["gu_col"].float() + _blend * (sc["gu_col"].float() - d["gu_col"].float())
+                dn_row_all = d["dn_row"].float() + _blend * (sc["dn_row"].float() - d["dn_row"].float())
+                dn_col_all = d["dn_col"].float() + _blend * (sc["dn_col"].float() - d["dn_col"].float())
+            print(f"  layer {il}: distill scales applied", flush=True)
+
+        def pack_base(t, row_h):
+            out, inn = t.shape
+            nb = inn // 128
+            tb = t.reshape(out, nb, 128)
+            qs, qh = pack_trits_ptq1_0(tb)
+            scales = row_h[:, None].expand(out, nb).contiguous().to(torch.float16)
+            return pack_block_bytes(qs, qh, scales).reshape(out, nb * 28).numpy()
+
+        def pack_flat26(t):
+            u = (t.to(torch.int32) + 1)
+            u5 = u[..., :125].reshape(*u.shape[:-1], 25, 5)
+            b_full = ((((u5[..., 0] * 3 + u5[..., 1]) * 3 + u5[..., 2]) * 3
+                       + u5[..., 3]) * 3 + u5[..., 4]).to(torch.uint8)
+            last = u[..., 125:128]
+            b_last = (last[..., 0] * 81 + last[..., 1] * 27
+                      + last[..., 2] * 9).to(torch.uint8)[..., None]
+            return torch.cat([b_full, b_last], dim=-1)
+
+        def pack_q9(w):
+            out, inn = w.shape
+            nb = inn // 128
+            gv = w.reshape(out, nb, 128)
+            dsc = (gv.abs().amax(-1, keepdim=True) / 4.0).clamp_min(1e-12).half()
+            safe = dsc.float() > 0
+            denom = torch.where(safe, dsc.float(), torch.ones_like(dsc.float()))
+            q = torch.where(safe, torch.clamp(torch.round(gv / denom), -4, 4),
+                            torch.zeros_like(gv))
+            tb = torch.clamp(torch.round(q / 3.0), -1, 1)
+            ta = q - 3.0 * tb
+            ba = pack_flat26(ta)
+            bb = pack_flat26(tb)
+            db = dsc.view(torch.uint8).reshape(out, nb, 2)
+            return torch.cat([ba, bb, db], dim=-1).reshape(out, nb * 54).numpy()
+
+        def ada_mat(suf, e):
+            tt = unpack_trits(d[f"{suf}_pack"][e:e + 1], int(d[f"{suf}_n"]),
+                              tuple(d[f"{suf}_shape"]))[0].float()
+            return (d[f"{suf}_row"][e].float()[:, None]
+                    * d[f"{suf}_col"][e].float()[None, :] * tt)
+
+        def merged(tag, e):
+            t = unpack_trits(d[f"{tag}_pack"][e:e + 1], int(d[f"{tag}_n"]),
+                             tuple(d[f"{tag}_shape"]))[0].float()
+            w = (d[f"{tag}_row"][e].float()[:, None]
+                 * d[f"{tag}_col"][e].float()[None, :] * t)
+            if tag == "gu":
+                w = w + ((d["gu_fold_v"][e].float()[:, None] * mu_x[None, :]) / mu_x_sq)
+                if has_ad:
+                    w = w + ada_mat("gu_ada", e) @ ada_mat("gu_adb", e)
+            else:
+                muh = mu_h[e]
+                w = w + ((d["dn_fold_v"][e].float()[:, None] * muh[None, :]) / mu_h_sq[e])
+                if has_ad:
+                    w = w + ada_mat("dn_ada", e) @ ada_mat("dn_adb", e)
+            return w
+
+        base_set = [e for e in range(n_exp)
+                    if e not in self.scion_native_picks.get(il, set())]
+        q9_list = [e for e in range(n_exp) if e not in set(base_set)]
+        if not base_set:
+            raise SystemExit(f"layer {il}: all experts picked for q9; keep at least one base expert")
+
+        t0 = time.time()
+        gu_b = dn_b = gu_q = dn_q = None
+        if base_set:
+            gu_b = np.empty((len(base_set), 2 * n_ff, (n_embd // 128) * 28), dtype=np.uint8)
+            dn_b = np.empty((len(base_set), n_embd, (n_ff // 128) * 28), dtype=np.uint8)
+            for k, e in enumerate(base_set):
+                gu_t = unpack_trits(d["gu_pack"][e:e + 1], int(d["gu_n"]),
+                                    tuple(d["gu_shape"]))[0]
+                gu_b[k] = pack_base(gu_t, gu_row_all[e])
+                del gu_t
+                dn_t = unpack_trits(d["dn_pack"][e:e + 1], int(d["dn_n"]),
+                                    tuple(d["dn_shape"]))[0]
+                dn_b[k] = pack_base(dn_t, dn_row_all[e])
+                del dn_t
+        if q9_list:
+            gu_q = np.empty((len(q9_list), 2 * n_ff, (n_embd // 128) * 54), dtype=np.uint8)
+            dn_q = np.empty((len(q9_list), n_embd, (n_ff // 128) * 54), dtype=np.uint8)
+            for k, e in enumerate(q9_list):
+                gu_q[k] = pack_q9(merged("gu", e))
+                dn_q[k] = pack_q9(merged("dn", e))
+        self.stats["quant_s"] += time.time() - t0
+
+        def add(name, arr, raw=None):
+            arr = np.ascontiguousarray(arr)
+            if raw is not None:
+                writer.add_tensor(name, arr, raw_dtype=raw)
+            else:
+                writer.add_tensor(name, arr)
+            self.stats["out_bytes"] += arr.nbytes
+
+        if base_set:
+            add(f"blk.{il}.ffn_gate_up_exps.weight", gu_b, PTQ1)
+            add(f"blk.{il}.ffn_down_exps.weight", dn_b, PTQ1)
+        if q9_list:
+            add(f"blk.{il}.ffn_gate_up_exps_q9.weight", gu_q, TQ9)
+            add(f"blk.{il}.ffn_down_exps_q9.weight", dn_q, TQ9)
+
+        float_dir = getattr(self.args, "scion_float_adapters_dir", "")
+        float_path = (Path(float_dir) / f"layer{il:02d}-adapter.pt") if float_dir else None
+        if float_path is not None and float_path.exists():
+            fsd = torch.load(float_path, map_location="cpu")
+
+            def _f16(x, shape):
+                return x.float().reshape(shape).numpy().astype(np.float16)
+
+            add(f"blk.{il}.scion_gu_ada.weight", _f16(fsd["gu_A"], (n_exp, 2 * n_ff, fsd["gu_A"].shape[-1])))
+            add(f"blk.{il}.scion_gu_adb.weight", _f16(fsd["gu_B"], (n_exp, fsd["gu_B"].shape[1], n_embd)))
+            add(f"blk.{il}.scion_dn_ada.weight", _f16(fsd["dn_A"], (n_exp, n_embd, fsd["dn_A"].shape[-1])))
+            add(f"blk.{il}.scion_dn_adb.weight", _f16(fsd["dn_B"], (n_exp, fsd["dn_B"].shape[1], n_ff)))
+            print(f"  layer {il}: float adapters from {float_path}", flush=True)
+        elif has_ad:
+            R = int(d.get("rank", 16))
+
+            def ada_dense(suf, e):
+                tt = unpack_trits(d[f"{suf}_pack"][e:e + 1], int(d[f"{suf}_n"]),
+                                  tuple(d[f"{suf}_shape"]))[0].float()
+                return (d[f"{suf}_row"][e].float()[:, None]
+                        * d[f"{suf}_col"][e].float()[None, :] * tt).numpy().astype(np.float16)
+
+            gu_ada = np.empty((n_exp, 2 * n_ff, R), dtype=np.float16)
+            gu_adb = np.empty((n_exp, R, n_embd), dtype=np.float16)
+            dn_ada = np.empty((n_exp, n_embd, R), dtype=np.float16)
+            dn_adb = np.empty((n_exp, R, n_ff), dtype=np.float16)
+            for e in range(n_exp):
+                gu_ada[e] = ada_dense("gu_ada", e)
+                gu_adb[e] = ada_dense("gu_adb", e)
+                dn_ada[e] = ada_dense("dn_ada", e)
+                dn_adb[e] = ada_dense("dn_adb", e)
+            add(f"blk.{il}.scion_gu_ada.weight", gu_ada)
+            add(f"blk.{il}.scion_gu_adb.weight", gu_adb)
+            add(f"blk.{il}.scion_dn_ada.weight", dn_ada)
+            add(f"blk.{il}.scion_dn_adb.weight", dn_adb)
+
+        if base_set:
+            add(f"blk.{il}.scion_gu_col.weight", gu_col_all.float().to(torch.float16).numpy())
+            add(f"blk.{il}.scion_gu_fold.weight", d["gu_fold_v"].float().numpy())
+            add(f"blk.{il}.scion_dn_col.weight", dn_col_all.float().to(torch.float16).numpy())
+            add(f"blk.{il}.scion_dn_fold.weight", d["dn_fold_v"].float().numpy())
+            add(f"blk.{il}.scion_mu_h.weight", (mu_h / mu_h_sq).float().numpy())
+            add(f"blk.{il}.scion_mu_x.weight", (mu_x / mu_x_sq).float().numpy())
+            base_map = np.zeros(n_exp, dtype=np.int32)
+            q9_map = np.zeros(n_exp, dtype=np.int32)
+            vb = np.zeros(n_exp, dtype=np.float32)
+            vq = np.zeros(n_exp, dtype=np.float32)
+            for k, e in enumerate(base_set):
+                base_map[e] = k
+                vb[e] = 1.0
+            for k, e in enumerate(q9_list):
+                q9_map[e] = k
+                vq[e] = 1.0
+            add(f"blk.{il}.scion_base_map.weight", base_map)
+            add(f"blk.{il}.scion_q9_map.weight", q9_map)
+            add(f"blk.{il}.scion_base_valid.weight", vb)
+            add(f"blk.{il}.scion_q9_valid.weight", vq)
+
+        print(f"  scion native layer {il}: base {len(base_set)} (PTQ1_0) "
+              f"q9 {len(q9_list)} (TQ9_0) adapters {'yes' if has_ad else 'no'} "
+              f"{time.time()-t0:.1f}s", flush=True)
+        del gu_b, dn_b, gu_q, dn_q, d
+        gc.collect()
+
+    def _export_scion_experts(self, writer, il: int, block: int | None = None):
+        """Write experts from a packed centered-ternary Scion layer file.
+
+        Reconstructs W_hat + rank-16 adapter + the rank-1 centering fold, then
+        re-quantizes to the requested GGUF type. No per-expert bias is needed.
+        """
+        if getattr(self, "scion_native", False):
+            return self._export_scion_native_experts(writer, il, block)
+        import gc
+        import sys
+
+        import numpy as np
+        import torch
+
+        calib = (Path(__file__).resolve().parents[3]
+                 / "scion-train-qwen4-2026-12/calib")
+        sys.path.insert(0, str(calib))
+        from pack_scion import unpack_trits
+
+        if block is None:
+            block = il
+        path = self.scion_dir / f"layer{il:02d}.pack.pt"
+        d = torch.load(path, map_location="cpu")
+        if "gu_fold_v" not in d:
+            raise SystemExit(f"{path}: missing gu_fold_v; re-pack with the "
+                             f"fold-v packer")
+        n_exp = int(d["gu_pack"].shape[0])
+        n_ff = int(self.hp["moe_intermediate_size"])
+        kind = self.args.experts
+        has_ad = bool(d.get("has_adapters", False))
+        float_ad = None
+        if il == 39 and getattr(self.args, "scion_float_adapter39", ""):
+            float_ad = torch.load(self.args.scion_float_adapter39, map_location="cpu")
+            print(f"  layer39 float adapters from {self.args.scion_float_adapter39}", flush=True)
+        dev = self.experts_device
+        mu_x = d["mu_x"].float()
+        mu_x_sq = (mu_x ** 2).sum().clamp_min(1e-12)
+
+        def rec(tag: str, e: int) -> torch.Tensor:
+            t = unpack_trits(d[f"{tag}_pack"][e:e + 1], int(d[f"{tag}_n"]),
+                             tuple(d[f"{tag}_shape"]))[0].float()
+            w = (d[f"{tag}_row"][e].float()[:, None]
+                 * d[f"{tag}_col"][e].float()[None, :] * t)
+            if has_ad:
+                def _ada(suffix: str) -> torch.Tensor:
+                    tt = unpack_trits(d[f"{suffix}_pack"][e:e + 1],
+                                      int(d[f"{suffix}_n"]),
+                                      tuple(d[f"{suffix}_shape"]))[0].float()
+                    return (d[f"{suffix}_row"][e].float()[:, None]
+                            * d[f"{suffix}_col"][e].float()[None, :] * tt)
+                A = _ada("gu_ada" if tag == "gu" else "dn_ada")
+                B = _ada("gu_adb" if tag == "gu" else "dn_adb")
+                w = w + A @ B
+            elif float_ad is not None:
+                A = float_ad["gu_A"][e].float() if tag == "gu" else float_ad["dn_A"][e].float()
+                B = float_ad["gu_B"][e].float() if tag == "gu" else float_ad["dn_B"][e].float()
+                w = w + A @ B
+            return w
+
+        def fold(tag: str, e: int) -> torch.Tensor:
+            v = d[f"{tag}_fold_v"][e].float()
+            if tag == "gu":
+                return v[:, None] * mu_x[None, :] / mu_x_sq
+            muh = d["mu_h"][e].float()
+            return v[:, None] * muh[None, :] / (muh ** 2).sum().clamp_min(1e-12)
+
+        bufs = {"gate": [], "up": [], "down": []}
+        t_exp = 0.0
+        for e in range(n_exp):
+            wg = rec("gu", e) + fold("gu", e)
+            gate, up = wg[:n_ff], wg[n_ff:2 * n_ff]
+            wd = rec("dn", e) + fold("dn", e)
+            self.stats["in_bytes"] += int(wg.numel() + wd.numel())
+            for proj, mat in (("gate", gate), ("up", up), ("down", wd)):
+                t0 = time.time()
+                if kind == "f16":
+                    raw = mat.to(torch.float16).numpy()
+                else:
+                    mat = mat.to(dev)
+                    codes, scales = _encode_slice(mat, 128, "lloyd")
+                    if kind == "ptq1_0":
+                        q, hh, s = ptq1_0.repack_bank_ptq1_0(codes, scales)
+                        raw = ptq1_0.pack_block_bytes(q, hh, s)
+                    else:
+                        d8 = scales.view(torch.uint8).reshape(*scales.shape, 2)
+                        raw = torch.cat([d8, codes.reshape(*codes.shape[:-1], 32)],
+                                        dim=-1)
+                    raw = raw.cpu().numpy() if dev.type != "cpu" else raw.numpy()
+                    del codes, scales
+                t_exp += time.time() - t0
+                bufs[proj].append(raw)
+                del raw
+            del wg, wd, gate, up
+        self.stats["quant_s"] += t_exp
+        gc.collect()
+
+        for proj in ("gate", "up", "down"):
+            raw = np.stack(bufs[proj], axis=0)
+            raw = raw.reshape(*raw.shape[:-2], raw.shape[-2] * raw.shape[-1])
+            qt_cls = gguf.GGMLQuantizationType
+            qt = (getattr(qt_cls, "PTQ1_0", getattr(qt_cls, "TQ1_0_G128", None))
+                  if kind == "ptq1_0"
+                  else (None if kind == "f16"
+                        else getattr(qt_cls, "PQ2_0", getattr(qt_cls, "Q2_0_G128", None))))
+            if kind != "f16" and qt is None:
+                raise SystemExit("gguf-py lacks the Scion ternary type id")
+            gguf_key = {"gate": "FFN_GATE_EXP", "up": "FFN_UP_EXP",
+                        "down": "FFN_DOWN_EXP"}[proj]
+            name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, gguf_key)]
+            name = name.format(bid=block) + ".weight"
+            if kind == "f16":
+                writer.add_tensor(name, raw)
+            else:
+                writer.add_tensor(name, raw, raw_dtype=qt)
+            self.stats["out_bytes"] += raw.nbytes
+            del raw
+        del d
+        gc.collect()
+        print(f"  scion experts layer {il}: {n_exp} experts, {kind}, "
+              f"{t_exp:.1f}s encode", flush=True)
+
     def layer_jobs(self, il: int):
         """(prefix, is_full, jobs) for one layer; shared by run and the plan."""
         prefix = f"{HF_PREFIX}layers.{il}."
@@ -900,9 +1338,10 @@ class Exporter:
         keys = [prefix + suffix for suffix, _, _ in jobs]
         if is_full:
             keys.append(prefix + "self_attn.indexer.index_qk_proj.weight")
-        for e in range(int(self.hp["num_experts"])):
-            for p in ("gate_proj", "up_proj", "down_proj"):
-                keys.append(f"{prefix}mlp.experts.{e}.{p}.weight")
+        if self.scion_dir is None:
+            for e in range(int(self.hp["num_experts"])):
+                for p in ("gate_proj", "up_proj", "down_proj"):
+                    keys.append(f"{prefix}mlp.experts.{e}.{p}.weight")
         return keys
 
     def _mtp_keys(self) -> list[str]:
@@ -1063,7 +1502,10 @@ class Exporter:
         w.add_rope_freq_base(10000000.0)
         w.add_rope_dimension_sections([11, 11, 10, 0])
         w.add_expert_count(int(hp["num_experts"]))
-        w.add_expert_used_count(int(hp["num_experts_per_tok"]))
+        used = int(hp["num_experts_per_tok"])
+        w.add_expert_used_count(used)
+        if getattr(self, "scion_native", False):
+            w.add_key_value("qwen4exp.scion_native", 1, gguf.GGUFValueType.UINT32)
         w.add_expert_feed_forward_length(int(hp["moe_intermediate_size"]))
         w.add_expert_shared_feed_forward_length(
             int(hp["shared_expert_intermediate_size"]))
@@ -1086,24 +1528,23 @@ class Exporter:
         w.add_indexer_head_count(int(hp["indexer_n_heads"]))
         w.add_indexer_key_length(int(hp["indexer_head_dim"]))
         w.add_indexer_top_k(int(hp["indexer_budget"]))
-        if self.ple != "none":
-            v = self.ple_kv_values()
-            w.add_key_value("qwen4exp.embedding_length_per_layer_input",
-                            v["head_dim"], gguf.GGUFValueType.UINT32)
-            w.add_key_value("qwen4exp.ple.layers", v["layers"],
-                            gguf.GGUFValueType.ARRAY, gguf.GGUFValueType.INT32)
-            for key, val in (("ngram_size", v["ngram_size"]),
-                             ("heads_per_ngram", v["heads_per_ngram"]),
-                             ("conv_kernel", v["conv_kernel"]),
-                             ("eos_token_id", v["eos_token_id"]),
-                             ("image_token_id", v["image_token_id"])):
-                w.add_key_value(f"qwen4exp.ple.{key}", val,
-                                gguf.GGUFValueType.UINT32)
-            for key in ("layer_multipliers", "head_offsets",
-                        "head_vocab_sizes"):
-                w.add_key_value(f"qwen4exp.ple.{key}", v[key],
-                                gguf.GGUFValueType.ARRAY,
-                                gguf.GGUFValueType.UINT64)
+        v = self.ple_kv_values()
+        w.add_key_value("qwen4exp.embedding_length_per_layer_input",
+                        v["head_dim"], gguf.GGUFValueType.UINT32)
+        w.add_key_value("qwen4exp.ple.layers", v["layers"],
+                        gguf.GGUFValueType.ARRAY, gguf.GGUFValueType.INT32)
+        for key, val in (("ngram_size", v["ngram_size"]),
+                         ("heads_per_ngram", v["heads_per_ngram"]),
+                         ("conv_kernel", v["conv_kernel"]),
+                         ("eos_token_id", v["eos_token_id"]),
+                         ("image_token_id", v["image_token_id"])):
+            w.add_key_value(f"qwen4exp.ple.{key}", val,
+                            gguf.GGUFValueType.UINT32)
+        for key in ("layer_multipliers", "head_offsets",
+                    "head_vocab_sizes"):
+            w.add_key_value(f"qwen4exp.ple.{key}", v[key],
+                            gguf.GGUFValueType.ARRAY,
+                            gguf.GGUFValueType.UINT64)
 
     def write_tokenizer(self, writer):
         vocab = json.loads((self.model_dir / "vocab.json").read_text())
@@ -1192,7 +1633,16 @@ class Exporter:
             self.export_mtp(writer)
             self._release_shards(self.args.layers + 1)
         for hf, tensor_enum, kind in SHARED_JOBS:
-            t = self.read_hf_chunked(hf)
+            if hf in self.norm_overrides:
+                ov = self.norm_overrides[hf]
+                blend = float(getattr(self.args, "distill_blend", 1.0))
+                if blend >= 1.0:
+                    t = ov.clone()
+                else:
+                    _b = self.read_hf_chunked(hf).float()
+                    t = _b + blend * (ov.float() - _b)
+            else:
+                t = self.read_hf_chunked(hf)
             t = self.apply_v_reorder(hf, t)
             data, raw = self.to_body(t, kind)
             name = gguf.TENSOR_NAMES[getattr(gguf.MODEL_TENSOR, tensor_enum)]
@@ -1207,6 +1657,12 @@ class Exporter:
         if self.ple != "none":
             t0 = time.time()
             self.export_ple(writer)
+            self.stats["write_s"] += time.time() - t0
+        else:
+            # The engine still creates the PLE conv tensor (the table is
+            # supplied by --ple sidecar), so the model file must carry it.
+            t0 = time.time()
+            self.export_ple_conv(writer)
             self.stats["write_s"] += time.time() - t0
         self._release_shards(self.args.layers)
         if self.pairs:
@@ -1253,6 +1709,33 @@ def main():
     ap.add_argument("--expert-imatrix", default="",
                     help="imatrix GGUF with .in_sum2 entries; weights the lsq4 "
                          "expert scale solve")
+    ap.add_argument("--scion-dir", default="",
+                    help="directory of packed Scion layerNN.pack.pt files; "
+                         "replaces the FP8 expert tensors with the centered "
+                         "ternary + adapters, folded into exportable weights")
+    ap.add_argument("--scion-float-adapter39", default="",
+                    help="float adapter checkpoint (gu_A/gu_B/dn_A/dn_B) merged "
+                         "into layer 39 experts at export (PTQ-aware trained)")
+    ap.add_argument("--scion-native", action="store_true",
+                    help="native mixed-precision ternary experts: PTQ1_0 base "
+                         "bank + TQ9_0 picked-expert bank + fold side tensors; "
+                         "last layer all TQ9_0; sets expert_used_count=16")
+    ap.add_argument("--scion-picks", default="",
+                    help="JSON file with {\"picks\": [[layer, expert], ...]} "
+                         "for the q9 bank (--scion-native)")
+    ap.add_argument("--scion-float-adapters-dir", default="",
+                    help="directory with layerXX-adapter.pt float adapters "
+                         "(gu_A/gu_B/dn_A/dn_B) exported as f16 side tensors "
+                         "(--scion-native); takes priority over packed adapters")
+    ap.add_argument("--distill-blend", type=float, default=1.0,
+                    help="WiSE blend factor for distillation delta (1.0=full)")
+    ap.add_argument("--fp16-layers", default="",
+                    help="comma-separated layer indices whose experts are "
+                         "exported as exact F16 BF16 weights (--scion-native)")
+    ap.add_argument("--distill-checkpoint", default="",
+                    help="distillation checkpoint (scales/norms/lora) from "
+                         "train_distill_e2e.py; native expert scales + norm "
+                         "overrides + merged attention LoRA")
     ap.add_argument("--body", choices=["f16", "q8_0", "q6_k"], default="f16")
     ap.add_argument("--branches", default="none",
                     help="path to a trained branch+router checkpoint (.pt) to "

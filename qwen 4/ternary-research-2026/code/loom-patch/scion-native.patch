@@ -1,0 +1,1115 @@
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 738101d62..55bd38a3e 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -283,6 +283,7 @@ extern "C" {
+         // kept above upstream's F8_E4M3 so published Scion GGUFs load unchanged.
+         GGML_TYPE_PQ2_0   = 142, // 2-bit, group 128 (Scion 35B experts + corrections)
+         GGML_TYPE_PTQ1_0  = 143, // ternary, group 128 (Scion 176B experts)
++        GGML_TYPE_TQ9_0   = 144, // 9-level ternary (two base-3 planes + fp16 scale), group 128
+         GGML_TYPE_Q4X160  = 146, // 4-bit PLE table, 160-element rows (Scion 176B Q4X160)
+         GGML_TYPE_Q4_0_G128 = 147, // 4-bit, group 128 (Facet PLE table)
+         GGML_TYPE_COUNT   = 148,
+diff --git a/ggml/src/ggml-common.h b/ggml/src/ggml-common.h
+index 27926ea50..95978f816 100644
+--- a/ggml/src/ggml-common.h
++++ b/ggml/src/ggml-common.h
+@@ -202,6 +202,8 @@ static_assert(sizeof(block_pq2_0) == sizeof(ggml_half) + QK_PQ2_0 / 4, "wrong pq
+ 
+ // PTQ1_0: base-3 trit packing as TQ1_0, but one fp16 scale per 128 weights.
+ #define QK_PTQ1_0 128
++#define QR_PTQ1_0 1
++#define QI_PTQ1_0 (QK_PTQ1_0 / (4 * QR_PTQ1_0))
+ typedef struct {
+     uint8_t qs[(QK_PTQ1_0 - 4*QK_PTQ1_0/64)/5]; // 24 B, 5 trits per byte -> 120 values
+     uint8_t qh[QK_PTQ1_0/64];                   //  2 B, 4 trits per byte ->   8 values
+@@ -209,6 +211,20 @@ typedef struct {
+ } block_ptq1_0;
+ static_assert(sizeof(block_ptq1_0) == sizeof(ggml_half) + QK_PTQ1_0/64 + (QK_PTQ1_0 - 4*QK_PTQ1_0/64)/5, "wrong ptq1_0 block size/padding");
+ 
++// TQ9_0 (type 144): 9-level merged ternary, two base-3 trit planes
++// (value = d * (tA + 3*tB), t in {-1,0,+1}) + one fp16 scale per 128 weights.
++// Plane packing: bytes 0..24 hold 5 trits each (most-significant first),
++// byte 25 holds the last 3 trits in its top three ternary digits.
++#define QK_TQ9_0 128
++#define QR_TQ9_0 1
++#define QI_TQ9_0 (QK_TQ9_0 / (4 * QR_TQ9_0))
++typedef struct {
++    uint8_t ta[26];              // plane A (weight 1)
++    uint8_t tb[26];              // plane B (weight 3)
++    ggml_half d;                 // scale
++} block_tq9_0;
++static_assert(sizeof(block_tq9_0) == 54, "wrong tq9_0 block size/padding");
++
+ // Q4X160: one 160-element PLE table row per block, 4-bit codes into a fixed
+ // 16-level codebook and one fp16 scale.
+ #define QK4X160 160
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 82137a8d9..c8971aa1c 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -252,6 +252,12 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
+         .vec_dot_type             = GGML_TYPE_Q8_0,
+         .nrows                    = 1,
+     },
++    [GGML_TYPE_TQ9_0] = {
++        .from_float               = quantize_row_tq9_0,
++        .vec_dot                  = ggml_vec_dot_tq9_0_q8_0,
++        .vec_dot_type             = GGML_TYPE_Q8_0,
++        .nrows                    = 1,
++    },
+     // Q4X160 is a PLE table gather format: no vec_dot, get_rows only.
+     [GGML_TYPE_Q4X160] = {
+         .from_float               = quantize_row_q4x160,
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index a7db5d420..77ed3c781 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -684,6 +684,7 @@ void ggml_compute_forward_add(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4_1:
+         case GGML_TYPE_Q5_0:
+@@ -1143,6 +1144,7 @@ void ggml_compute_forward_add1(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4_1:
+         case GGML_TYPE_Q5_0:
+@@ -1277,6 +1279,7 @@ void ggml_compute_forward_acc(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4_1:
+         case GGML_TYPE_Q5_0:
+@@ -5020,6 +5023,7 @@ void ggml_compute_forward_out_prod(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4_1:
+         case GGML_TYPE_Q5_0:
+@@ -5352,6 +5356,7 @@ void ggml_compute_forward_set(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4_1:
+         case GGML_TYPE_Q5_0:
+@@ -5580,6 +5585,7 @@ void ggml_compute_forward_get_rows(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4X160:
+         case GGML_TYPE_Q4_0_G128:
+@@ -6291,6 +6297,7 @@ void ggml_compute_forward_clamp(
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_PQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_TQ9_0:
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q4_1:
+         case GGML_TYPE_Q5_0:
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+index 05d827836..c3d20fa8e 100644
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -39,6 +39,10 @@ void quantize_row_ptq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y,
+     quantize_row_ptq1_0_ref(x, y, k);
+ }
+ 
++void quantize_row_tq9_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
++    quantize_row_tq9_0_ref(x, y, k);
++}
++
+ void quantize_row_q4x160(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+     quantize_row_q4x160_ref(x, y, k);
+ }
+@@ -401,6 +405,71 @@ void ggml_vec_dot_ptq1_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const v
+     *s = sumf;
+ }
+ 
++// TQ9_0 x Q8_0. Four Q8_0 blocks cover one 128-wide TQ9_0 block.
++void ggml_vec_dot_tq9_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
++    const int qk = QK_TQ9_0;
++    const int nb = n / qk;
++
++    assert(n % qk == 0);
++    assert(nrc == 1);
++    UNUSED(nrc);
++    UNUSED(bx);
++    UNUSED(by);
++    UNUSED(bs);
++
++    const block_tq9_0 * GGML_RESTRICT x = vx;
++    const block_q8_0 * GGML_RESTRICT y = vy;
++
++    float sumf = 0.0f;
++
++    for (int i = 0; i < nb; i++) {
++        int8_t q[QK_TQ9_0];
++        for (int j = 0; j < 25; ++j) {
++            uint8_t b = x[i].ta[j];
++            for (int n5 = 4; n5 >= 0; --n5) {
++                q[j*5 + n5] = (int8_t) ((b % 3) - 1);
++                b = (uint8_t) (b / 3);
++            }
++        }
++        {
++            uint8_t b = (uint8_t) (x[i].ta[25] / 9);
++            for (int n3 = 2; n3 >= 0; --n3) {
++                q[125 + n3] = (int8_t) ((b % 3) - 1);
++                b = (uint8_t) (b / 3);
++            }
++        }
++        for (int j = 0; j < 25; ++j) {
++            uint8_t b = x[i].tb[j];
++            for (int n5 = 4; n5 >= 0; --n5) {
++                q[j*5 + n5] += (int8_t) (3 * ((b % 3) - 1));
++                b = (uint8_t) (b / 3);
++            }
++        }
++        {
++            uint8_t b = (uint8_t) (x[i].tb[25] / 9);
++            for (int n3 = 2; n3 >= 0; --n3) {
++                q[125 + n3] += (int8_t) (3 * ((b % 3) - 1));
++                b = (uint8_t) (b / 3);
++            }
++        }
++
++        const float d0 = GGML_CPU_FP16_TO_FP32(x[i].d);
++        float sumi = 0.0f;
++        for (int k = 0; k < 4; k++) {
++            const block_q8_0 * GGML_RESTRICT yb = &y[i * 4 + k];
++            const float d1 = GGML_CPU_FP16_TO_FP32(yb->d);
++            int sumi_block = 0;
++            for (int b = 0; b < 32; ++b) {
++                sumi_block += (int) q[k*32 + b] * (int) yb->qs[b];
++            }
++            sumi += d1 * sumi_block;
++        }
++        sumf += d0 * sumi;
++    }
++
++    *s = sumf;
++}
++
+ void ggml_vec_dot_q4_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+     const int qk = QK8_0;
+     const int nb = n / qk;
+diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
+index 6f0d6e684..bea6dbfdf 100644
+--- a/ggml/src/ggml-cpu/quants.h
++++ b/ggml/src/ggml-cpu/quants.h
+@@ -16,6 +16,7 @@ void quantize_row_q1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
+ void quantize_row_q2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_pq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_ptq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
++void quantize_row_tq9_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q4x160(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q4_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q4_0_g128(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+@@ -47,6 +48,7 @@ void ggml_vec_dot_q1_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const voi
+ void ggml_vec_dot_q2_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_pq2_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_ptq1_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
++void ggml_vec_dot_tq9_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_f8_e4m3_f32(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_q4_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_q4_0_g128_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
+index f044b5a2f..5332022a6 100644
+--- a/ggml/src/ggml-cuda/common.cuh
++++ b/ggml/src/ggml-cuda/common.cuh
+@@ -1476,6 +1476,22 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q4_0_G128> {
+     static constexpr int bs = sizeof(block_q4_0_g128);
+ };
+ 
++template<>
++struct ggml_cuda_type_traits<GGML_TYPE_PTQ1_0> {
++    static constexpr int qk = QK_PTQ1_0;
++    static constexpr int qr = QR_PTQ1_0;
++    static constexpr int qi = QI_PTQ1_0;
++    static constexpr int bs = sizeof(block_ptq1_0);
++};
++
++template<>
++struct ggml_cuda_type_traits<GGML_TYPE_TQ9_0> {
++    static constexpr int qk = QK_TQ9_0;
++    static constexpr int qr = QR_TQ9_0;
++    static constexpr int qi = QI_TQ9_0;
++    static constexpr int bs = sizeof(block_tq9_0);
++};
++
+ template<>
+ struct ggml_cuda_type_traits<GGML_TYPE_Q4_1> {
+     static constexpr int qk = QK4_1;
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+index 51344a49e..0a230509f 100644
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -319,6 +319,58 @@ static void dequantize_block_q8_0_f16_rows_cuda(const void * vx, half * y, const
+     }
+ }
+ 
++template<typename dst_t>
++static __global__ void dequantize_block_ptq1_0(const void * __restrict__ vx, dst_t * __restrict__ yy) {
++    const int64_t i = blockIdx.x;
++    const block_ptq1_0 * b = (const block_ptq1_0 *) vx + i;
++    static const uint8_t pow3[5] = {1, 3, 9, 27, 81};
++    const float d = b->d;
++    const int e = threadIdx.x;
++    int trit;
++    if (e < 80) {
++        trit = (int) (((b->qs[e % 16] * pow3[e / 16]) & 0xFF) * 3 >> 8) - 1;
++    } else if (e < 120) {
++        const int ee = e - 80;
++        trit = (int) (((b->qs[16 + (ee % 8)] * pow3[ee / 8]) & 0xFF) * 3 >> 8) - 1;
++    } else {
++        const int ee = e - 120;
++        trit = (int) (((b->qh[ee % 2] * pow3[ee / 2]) & 0xFF) * 3 >> 8) - 1;
++    }
++    yy[i*QK_PTQ1_0 + e] = (dst_t) (trit * d);
++}
++
++template<typename dst_t>
++static __global__ void dequantize_block_tq9_0(const void * __restrict__ vx, dst_t * __restrict__ yy) {
++    const int64_t i = blockIdx.x;
++    const block_tq9_0 * b = (const block_tq9_0 *) vx + i;
++    static const uint8_t pow3[5] = {1, 3, 9, 27, 81};
++    const float d = b->d;
++    const int e = threadIdx.x;
++    int ta, tb;
++    if (e < 125) {
++        const int n = e % 5;
++        ta = (int) ((b->ta[e / 5] / pow3[4 - n]) % 3) - 1;
++        tb = (int) ((b->tb[e / 5] / pow3[4 - n]) % 3) - 1;
++    } else {
++        const int n = e - 125;
++        ta = (int) (((b->ta[25] / 9) / pow3[2 - n]) % 3) - 1;
++        tb = (int) (((b->tb[25] / 9) / pow3[2 - n]) % 3) - 1;
++    }
++    yy[i*QK_TQ9_0 + e] = (dst_t) ((ta + 3 * tb) * d);
++}
++
++template<typename dst_t>
++static void dequantize_row_ptq1_0_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
++    const int nb = k / QK_PTQ1_0;
++    dequantize_block_ptq1_0<dst_t><<<nb, 128, 0, stream>>>(vx, y);
++}
++
++template<typename dst_t>
++static void dequantize_row_tq9_0_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
++    const int nb = k / QK_TQ9_0;
++    dequantize_block_tq9_0<dst_t><<<nb, 128, 0, stream>>>(vx, y);
++}
++
+ template<typename dst_t>
+ static void dequantize_row_tq1_0_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+     const int nb = k / QK_K;
+@@ -567,6 +619,10 @@ to_bf16_cuda_t ggml_get_to_bf16_cuda(ggml_type type) {
+             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+         case GGML_TYPE_Q8_0:
+             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
++        case GGML_TYPE_PTQ1_0:
++            return dequantize_row_ptq1_0_cuda;
++        case GGML_TYPE_TQ9_0:
++            return dequantize_row_tq9_0_cuda;
+         case GGML_TYPE_TQ1_0:
+             return dequantize_row_tq1_0_cuda;
+         case GGML_TYPE_TQ2_0:
+@@ -635,6 +691,10 @@ to_fp16_cuda_t ggml_get_to_fp16_cuda(ggml_type type) {
+                 return dequantize_block_q8_0_f16_cuda;
+             }
+             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
++        case GGML_TYPE_PTQ1_0:
++            return dequantize_row_ptq1_0_cuda;
++        case GGML_TYPE_TQ9_0:
++            return dequantize_row_tq9_0_cuda;
+         case GGML_TYPE_TQ1_0:
+             return dequantize_row_tq1_0_cuda;
+         case GGML_TYPE_TQ2_0:
+@@ -700,6 +760,10 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
+             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+         case GGML_TYPE_Q8_0:
+             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
++        case GGML_TYPE_PTQ1_0:
++            return dequantize_row_ptq1_0_cuda;
++        case GGML_TYPE_TQ9_0:
++            return dequantize_row_tq9_0_cuda;
+         case GGML_TYPE_TQ1_0:
+             return dequantize_row_tq1_0_cuda;
+         case GGML_TYPE_TQ2_0:
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index af005ce2a..e149300f0 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -14866,6 +14866,14 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+                     // MUL_MAT only: MUL_MAT_ID has no TQ path, its experts stay with the CPU backend
+                     return ggml_cuda_tq_on() && op->op == GGML_OP_MUL_MAT && ggml_cuda_mul_mat_tq_supported(a, b, op);
+                 }
++                if (a->type == GGML_TYPE_PTQ1_0 || a->type == GGML_TYPE_TQ9_0) {
++                    // Scion native ternary tiers: GPU MMVQ path in the decode/verify
++                    // band only (vec_dot in vecdotq.cuh); larger token counts (prefill)
++                    // stay on the CPU backend, which has exact vec_dot kernels.
++                    const int64_t ntok = (op->op == GGML_OP_MUL_MAT_ID) ? op->ne[2] : op->ne[1];
++                    return ntok <= MMVQ_MAX_BATCH_SIZE &&
++                           (b->type == GGML_TYPE_F32 || b->type == GGML_TYPE_BF16);
++                }
+                 if (b->type == GGML_TYPE_F16 && a->type != GGML_TYPE_F16 && !ggml_cuda_op_mul_mat_use_fwht(op)) {
+                     return false;
+                 }
+diff --git a/ggml/src/ggml-cuda/mmvq-moe.cu b/ggml/src/ggml-cuda/mmvq-moe.cu
+index 03c5d41b4..32b6379d1 100644
+--- a/ggml/src/ggml-cuda/mmvq-moe.cu
++++ b/ggml/src/ggml-cuda/mmvq-moe.cu
+@@ -528,6 +528,8 @@ void mul_mat_vec_q_moe_launch(
+         const uint32_t, const uint3, const uint32_t, const uint32_t, const uint32_t, const uint32_t, \
+         const uint32_t, const uint32_t, const uint32_t, const uint32_t, const uint32_t, const int, \
+         const int, cudaStream_t);
++GGML_CUDA_MMVQ_MOE_INSTANTIATE(GGML_TYPE_PTQ1_0)
++GGML_CUDA_MMVQ_MOE_INSTANTIATE(GGML_TYPE_TQ9_0)
+ GGML_CUDA_MMVQ_MOE_INSTANTIATE(GGML_TYPE_Q1_0)
+ GGML_CUDA_MMVQ_MOE_INSTANTIATE(GGML_TYPE_Q2_0)
+ GGML_CUDA_MMVQ_MOE_INSTANTIATE(GGML_TYPE_Q4_0)
+diff --git a/ggml/src/ggml-cuda/mmvq-vecdot.cuh b/ggml/src/ggml-cuda/mmvq-vecdot.cuh
+index 8cb0dc201..c720a4c6f 100644
+--- a/ggml/src/ggml-cuda/mmvq-vecdot.cuh
++++ b/ggml/src/ggml-cuda/mmvq-vecdot.cuh
+@@ -23,6 +23,8 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type,
+     moe = false;
+ #endif
+     switch (type) {
++        case GGML_TYPE_PTQ1_0:  return vec_dot_ptq1_0_q8_1;
++        case GGML_TYPE_TQ9_0:   return vec_dot_tq9_0_q8_1;
+         case GGML_TYPE_Q1_0:    return vec_dot_q1_0_q8_1;
+         case GGML_TYPE_Q2_0:    return vec_dot_q2_0_q8_1;
+         case GGML_TYPE_Q4_0:    return vec_dot_q4_0_q8_1;
+@@ -78,6 +80,8 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type, bool moe =
+     moe = false;
+ #endif
+     switch (type) {
++        case GGML_TYPE_PTQ1_0:  return VDR_PTQ1_0_Q8_1_MMVQ;
++        case GGML_TYPE_TQ9_0:   return VDR_TQ9_0_Q8_1_MMVQ;
+         case GGML_TYPE_Q1_0:    return VDR_Q1_0_Q8_1_MMVQ;
+         case GGML_TYPE_Q2_0:    return VDR_Q2_0_Q8_1_MMVQ;
+         case GGML_TYPE_Q4_0:    return VDR_Q4_0_Q8_1_MMVQ;
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 487803abc..ebc0f2335 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1831,6 +1831,18 @@ static void mul_mat_vec_q_switch_type(
+                  nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
+                  nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
+             break;
++        case GGML_TYPE_PTQ1_0:
++            mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_PTQ1_0>
++                (vx, vy, ids, fusion, dst, ncols_x, nrows_x, ncols_dst, stride_row_x, stride_col_y, stride_col_dst,
++                 nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
++                 nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
++            break;
++        case GGML_TYPE_TQ9_0:
++            mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_TQ9_0>
++                (vx, vy, ids, fusion, dst, ncols_x, nrows_x, ncols_dst, stride_row_x, stride_col_y, stride_col_dst,
++                 nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
++                 nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
++            break;
+         case GGML_TYPE_Q2_0:
+             mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_Q2_0>
+                 (vx, vy, ids, fusion, dst, ncols_x, nrows_x, ncols_dst, stride_row_x, stride_col_y, stride_col_dst,
+diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
+index 9a3449b3a..3601d97cb 100644
+--- a/ggml/src/ggml-cuda/vecdotq.cuh
++++ b/ggml/src/ggml-cuda/vecdotq.cuh
+@@ -894,6 +894,86 @@ static __device__ __forceinline__ float vec_dot_q1_0_q8_1(
+     return d1 * d8 * sumi;
+ }
+ 
++
++#define VDR_PTQ1_0_Q8_1_MMVQ 1
++#define VDR_PTQ1_0_Q8_1_MMQ 1
++#define VDR_TQ9_0_Q8_1_MMVQ 1
++#define VDR_TQ9_0_Q8_1_MMQ 1
++
++// PTQ1_0 (base-3, staged packing) x Q8_1. VDR=1: iqs in [0,32) selects a
++// 4-element chunk of the 128-wide block (qi=32); each call covers those 4
++// elements and the MMVQ warp reduce sums the chunks.
++static __device__ __forceinline__ float vec_dot_ptq1_0_q8_1(
++    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
++
++    const block_ptq1_0 * b = (const block_ptq1_0 *) vbq + kbx;
++    const block_q8_1 * ba  = bq8_1 + (iqs >> 3);          // 32-elem activation block holding this chunk
++    const int avec         = get_int_b4(ba->qs, iqs & 7); // 4 int8 activations
++
++    static const uint8_t pow3[5] = {1, 3, 9, 27, 81};
++
++    int wvec = 0;
++#pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const int e = iqs * 4 + j;
++        int trit;
++        if (e < 80) {
++            const uint8_t byte = b->qs[e % 16];
++            trit = (int) (((byte * pow3[e / 16]) & 0xFF) * 3 >> 8) - 1;
++        } else if (e < 120) {
++            const int ee = e - 80;
++            const uint8_t byte = b->qs[16 + (ee % 8)];
++            trit = (int) (((byte * pow3[ee / 8]) & 0xFF) * 3 >> 8) - 1;
++        } else {
++            const int ee = e - 120;
++            const uint8_t byte = b->qh[ee % 2];
++            trit = (int) (((byte * pow3[ee / 2]) & 0xFF) * 3 >> 8) - 1;
++        }
++        wvec |= (uint8_t) (int8_t) trit << (8 * j);
++    }
++
++    const int sumi = ggml_cuda_dp4a(wvec, avec, 0);
++    const float d0 = b->d;
++    const float d8 = __low2float(ba->ds);
++    return d0 * d8 * (float) sumi;
++}
++
++// TQ9_0 (two base-3 planes, value d*(tA + 3*tB)) x Q8_1. Same VDR=1 layout.
++static __device__ __forceinline__ float vec_dot_tq9_0_q8_1(
++    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
++
++    const block_tq9_0 * b = (const block_tq9_0 *) vbq + kbx;
++    const block_q8_1 * ba  = bq8_1 + (iqs >> 3);
++    const int avec         = get_int_b4(ba->qs, iqs & 7);
++
++    static const uint8_t pow3[5] = {1, 3, 9, 27, 81};
++
++    int wvec = 0;
++#pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const int e = iqs * 4 + j;
++        int ta, tb;
++        if (e < 125) {
++            const int n = e % 5;
++            ta = (int) ((b->ta[e / 5] / pow3[4 - n]) % 3) - 1;
++            tb = (int) ((b->tb[e / 5] / pow3[4 - n]) % 3) - 1;
++        } else {
++            const int n = e - 125;
++            const uint8_t baa = (uint8_t) (b->ta[25] / 9);
++            const uint8_t bbb = (uint8_t) (b->tb[25] / 9);
++            ta = (int) ((baa / pow3[2 - n]) % 3) - 1;
++            tb = (int) ((bbb / pow3[2 - n]) % 3) - 1;
++        }
++        const int v = ta + 3 * tb;
++        wvec |= (uint8_t) (int8_t) v << (8 * j);
++    }
++
++    const int sumi = ggml_cuda_dp4a(wvec, avec, 0);
++    const float d0 = b->d;
++    const float d8 = __low2float(ba->ds);
++    return d0 * d8 * (float) sumi;
++}
++
+ static __device__ __forceinline__ float vec_dot_q2_0_q8_1(
+     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+ 
+diff --git a/ggml/src/ggml-quants.c b/ggml/src/ggml-quants.c
+index c0d48b874..e01df6f9b 100644
+--- a/ggml/src/ggml-quants.c
++++ b/ggml/src/ggml-quants.c
+@@ -6075,6 +6075,98 @@ size_t quantize_ptq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst
+     return nrow * row_size;
+ }
+ 
++// TQ9_0 (type 144): 9-level merged ternary (two base-3 planes + fp16 scale).
++// Plane packing: bytes 0..24 hold 5 trits each (MSB first, u = t + 1),
++// byte 25 holds the last 3 trits in its top three ternary digits (x9).
++static void tq9_pack_plane(uint8_t * dst, const int8_t * t) {
++    for (int j = 0; j < 25; ++j) {
++        uint8_t q = 0;
++        for (int n = 0; n < 5; ++n) {
++            q = (uint8_t) (q * 3 + (uint8_t) (t[j*5 + n] + 1));
++        }
++        dst[j] = q;
++    }
++    uint8_t last = 0;
++    for (int n = 0; n < 3; ++n) {
++        last = (uint8_t) (last * 3 + (uint8_t) (t[125 + n] + 1));
++    }
++    dst[25] = (uint8_t) (last * 9);
++}
++
++static void tq9_unpack_plane(const uint8_t * src, int8_t * t) {
++    for (int j = 0; j < 25; ++j) {
++        uint8_t b = src[j];
++        for (int n = 4; n >= 0; --n) {
++            t[j*5 + n] = (int8_t) ((b % 3) - 1);
++            b = (uint8_t) (b / 3);
++        }
++    }
++    uint8_t b = (uint8_t) (src[25] / 9);
++    for (int n = 2; n >= 0; --n) {
++        t[125 + n] = (int8_t) ((b % 3) - 1);
++        b = (uint8_t) (b / 3);
++    }
++}
++
++void quantize_row_tq9_0_ref(const float * GGML_RESTRICT x, block_tq9_0 * GGML_RESTRICT y, int64_t k) {
++    assert(k % QK_TQ9_0 == 0);
++    const int64_t nb = k / QK_TQ9_0;
++
++    for (int64_t i = 0; i < nb; i++) {
++        const float * xb = x + i*QK_TQ9_0;
++        float amax = 0.0f;
++        for (int j = 0; j < QK_TQ9_0; j++) {
++            amax = MAX(amax, fabsf(xb[j]));
++        }
++        const float d = amax > 0.0f ? amax / 4.0f : 0.0f;
++        const ggml_half dh = GGML_FP32_TO_FP16(d);
++        const float df = GGML_FP16_TO_FP32(dh);
++        const float id = df > 0.0f ? 1.0f / df : 0.0f;
++
++        int8_t ta[QK_TQ9_0];
++        int8_t tb[QK_TQ9_0];
++        for (int j = 0; j < QK_TQ9_0; j++) {
++            int q = df > 0.0f ? (int) lroundf(xb[j] * id) : 0;
++            q = q < -4 ? -4 : (q > 4 ? 4 : q);
++            int hi = (int) lroundf((float) q / 3.0f);
++            hi = hi < -1 ? -1 : (hi > 1 ? 1 : hi);
++            ta[j] = (int8_t) (q - 3*hi);
++            tb[j] = (int8_t) hi;
++        }
++        y[i].d = dh;
++        tq9_pack_plane(y[i].ta, ta);
++        tq9_pack_plane(y[i].tb, tb);
++    }
++}
++
++void dequantize_row_tq9_0(const block_tq9_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
++    assert(k % QK_TQ9_0 == 0);
++    const int64_t nb = k / QK_TQ9_0;
++
++    for (int64_t i = 0; i < nb; ++i) {
++        const float d = GGML_FP16_TO_FP32(x[i].d);
++        int8_t ta[QK_TQ9_0];
++        int8_t tb[QK_TQ9_0];
++        tq9_unpack_plane(x[i].ta, ta);
++        tq9_unpack_plane(x[i].tb, tb);
++        for (int j = 0; j < QK_TQ9_0; ++j) {
++            *y++ = d * (float) (ta[j] + 3*tb[j]);
++        }
++    }
++}
++
++size_t quantize_tq9_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
++    (void)quant_weights;
++    const size_t row_size = ggml_row_size(GGML_TYPE_TQ9_0, n_per_row);
++    char * qrow = (char *)dst;
++    for (int64_t row = 0; row < nrow; ++row) {
++        quantize_row_tq9_0_ref(src, (block_tq9_0 *)qrow, n_per_row);
++        src  += n_per_row;
++        qrow += row_size;
++    }
++    return nrow * row_size;
++}
++
+ // Q4X160 (type 146): 160-element PLE table row, 4-bit codebook, one fp16 scale.
+ void quantize_row_q4x160_ref(const float * GGML_RESTRICT x, block_q4x160 * GGML_RESTRICT y, int64_t k) {
+     assert(k % QK4X160 == 0);
+diff --git a/ggml/src/ggml-quants.h b/ggml/src/ggml-quants.h
+index ee0cc9b40..a6c479a40 100644
+--- a/ggml/src/ggml-quants.h
++++ b/ggml/src/ggml-quants.h
+@@ -19,6 +19,7 @@ GGML_API void quantize_row_q2_0_ref(const float * GGML_RESTRICT x, block_q2_0 *
+ GGML_API void quantize_row_pq2_0_ref(const float * GGML_RESTRICT x, block_pq2_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_pq2_0_lloyd_ref(const float * GGML_RESTRICT x, block_pq2_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_ptq1_0_ref(const float * GGML_RESTRICT x, block_ptq1_0 * GGML_RESTRICT y, int64_t k);
++GGML_API void quantize_row_tq9_0_ref(const float * GGML_RESTRICT x, block_tq9_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_q4x160_ref(const float * GGML_RESTRICT x, block_q4x160 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_q4_0_ref(const float * GGML_RESTRICT x, block_q4_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_q4_0_g128_ref(const float * GGML_RESTRICT x, block_q4_0_g128 * GGML_RESTRICT y, int64_t k);
+@@ -53,6 +54,7 @@ GGML_API void dequantize_row_q1_0(const block_q1_0 * GGML_RESTRICT x, float * GG
+ GGML_API void dequantize_row_q2_0(const block_q2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_pq2_0(const block_pq2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_ptq1_0(const block_ptq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
++GGML_API void dequantize_row_tq9_0(const block_tq9_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_q4x160(const block_q4x160 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_q4_0(const block_q4_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_q4_0_g128(const block_q4_0_g128 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+@@ -109,6 +111,7 @@ GGML_API size_t quantize_q1_0(const float * GGML_RESTRICT src, void * GGML_RESTR
+ GGML_API size_t quantize_q2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_pq2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_ptq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
++GGML_API size_t quantize_tq9_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_q4x160(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_q4_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_q4_1(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index daef1a0c4..71d0f6dde 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -715,6 +715,14 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+         .to_float                 = (ggml_to_float_t) dequantize_row_ptq1_0,
+         .from_float_ref           = (ggml_from_float_t) quantize_row_ptq1_0_ref,
+     },
++    [GGML_TYPE_TQ9_0] = {
++        .type_name                = "tq9_0",
++        .blck_size                = QK_TQ9_0,
++        .type_size                = sizeof(block_tq9_0),
++        .is_quantized             = true,
++        .to_float                 = (ggml_to_float_t) dequantize_row_tq9_0,
++        .from_float_ref           = (ggml_from_float_t) quantize_row_tq9_0_ref,
++    },
+     [GGML_TYPE_Q4X160] = {
+         .type_name                = "q4x160",
+         .blck_size                = QK4X160,
+@@ -9069,6 +9077,7 @@ size_t ggml_quantize_chunk(
+         case GGML_TYPE_Q2_0:    result = quantize_q2_0   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_PQ2_0:   result = quantize_pq2_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_PTQ1_0:  result = quantize_ptq1_0 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
++        case GGML_TYPE_TQ9_0:   result = quantize_tq9_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_Q4X160:  result = quantize_q4x160 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_Q4_0:    result = quantize_q4_0   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_Q4_1:    result = quantize_q4_1   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+diff --git a/gguf-py/gguf/constants.py b/gguf-py/gguf/constants.py
+index 2e1ba06c5..4c6aea5df 100644
+--- a/gguf-py/gguf/constants.py
++++ b/gguf-py/gguf/constants.py
+@@ -7620,6 +7620,9 @@ class GGMLQuantizationType(IntEnum):
+     Q1_0    = 41
+     Q2_0    = 42
+     F8_E4M3 = 43
++    PQ2_0   = 142
++    PTQ1_0  = 143
++    TQ9_0   = 144
+     Q4_0_G128 = 147
+ 
+ 
+@@ -7873,6 +7876,9 @@ GGML_QUANT_SIZES: dict[GGMLQuantizationType, tuple[int, int]] = {
+     GGMLQuantizationType.Q1_0:    (128, 2 + 16),
+     GGMLQuantizationType.Q2_0:    (64, 2 + 16),
+     GGMLQuantizationType.F8_E4M3: (1, 1),
++    GGMLQuantizationType.PQ2_0: (128, 2 + 32),
++    GGMLQuantizationType.PTQ1_0: (128, 28),
++    GGMLQuantizationType.TQ9_0: (128, 54),
+     GGMLQuantizationType.Q4_0_G128: (128, 2 + 64),
+ }
+ 
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index 910cb8e01..5a4d3af22 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -570,6 +570,22 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+     { LLM_TENSOR_FFN_UP_EXP,                             "blk.%d.ffn_up.%d" },
+     { LLM_TENSOR_FFN_GATE_EXPS,                          "blk.%d.ffn_gate_exps" },
+     { LLM_TENSOR_FFN_GATE_UP_EXPS,                       "blk.%d.ffn_gate_up_exps" },
++    { LLM_TENSOR_FFN_GATE_UP_EXPS_Q9,                    "blk.%d.ffn_gate_up_exps_q9" },
++    { LLM_TENSOR_FFN_DOWN_EXPS_Q9,                       "blk.%d.ffn_down_exps_q9" },
++    { LLM_TENSOR_SCION_GU_COL,                           "blk.%d.scion_gu_col" },
++    { LLM_TENSOR_SCION_GU_FOLD,                          "blk.%d.scion_gu_fold" },
++    { LLM_TENSOR_SCION_DN_COL,                           "blk.%d.scion_dn_col" },
++    { LLM_TENSOR_SCION_DN_FOLD,                          "blk.%d.scion_dn_fold" },
++    { LLM_TENSOR_SCION_MU_X,                             "blk.%d.scion_mu_x" },
++    { LLM_TENSOR_SCION_MU_H,                             "blk.%d.scion_mu_h" },
++    { LLM_TENSOR_SCION_BASE_MAP,                         "blk.%d.scion_base_map" },
++    { LLM_TENSOR_SCION_Q9_MAP,                           "blk.%d.scion_q9_map" },
++    { LLM_TENSOR_SCION_BASE_VALID,                       "blk.%d.scion_base_valid" },
++    { LLM_TENSOR_SCION_Q9_VALID,                         "blk.%d.scion_q9_valid" },
++    { LLM_TENSOR_SCION_GU_ADA,                           "blk.%d.scion_gu_ada" },
++    { LLM_TENSOR_SCION_GU_ADB,                           "blk.%d.scion_gu_adb" },
++    { LLM_TENSOR_SCION_DN_ADA,                           "blk.%d.scion_dn_ada" },
++    { LLM_TENSOR_SCION_DN_ADB,                           "blk.%d.scion_dn_adb" },
+     { LLM_TENSOR_FFN_DOWN_EXPS,                          "blk.%d.ffn_down_exps" },
+     { LLM_TENSOR_FFN_UP_EXPS,                            "blk.%d.ffn_up_exps" },
+     { LLM_TENSOR_ATTN_POST_NORM,                         "blk.%d.post_attention_norm" },
+@@ -1224,6 +1240,22 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
+     {LLM_TENSOR_FFN_GATE_EXPS,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_UP_EXPS,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_GATE_UP_EXPS,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_FFN_GATE_UP_EXPS_Q9,        {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_FFN_DOWN_EXPS_Q9,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_SCION_GU_COL,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_GU_FOLD,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_DN_COL,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_DN_FOLD,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_MU_X,                 {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_SCION_MU_H,                 {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_BASE_MAP,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_Q9_MAP,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_BASE_VALID,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_Q9_VALID,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
++    {LLM_TENSOR_SCION_GU_ADA,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_SCION_GU_ADB,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_SCION_DN_ADA,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_SCION_DN_ADB,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_DOWN_CHEXPS,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_GATE_CHEXPS,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_UP_CHEXPS,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+diff --git a/src/llama-arch.h b/src/llama-arch.h
+index 9e7eb99aa..0f6b512aa 100644
+--- a/src/llama-arch.h
++++ b/src/llama-arch.h
+@@ -614,6 +614,22 @@ enum llm_tensor {
+     LLM_TENSOR_FFN_GATE_EXPS,
+     LLM_TENSOR_FFN_UP_EXPS,
+     LLM_TENSOR_FFN_GATE_UP_EXPS,
++    LLM_TENSOR_FFN_GATE_UP_EXPS_Q9,
++    LLM_TENSOR_FFN_DOWN_EXPS_Q9,
++    LLM_TENSOR_SCION_GU_COL,
++    LLM_TENSOR_SCION_GU_FOLD,
++    LLM_TENSOR_SCION_DN_COL,
++    LLM_TENSOR_SCION_DN_FOLD,
++    LLM_TENSOR_SCION_MU_X,
++    LLM_TENSOR_SCION_MU_H,
++    LLM_TENSOR_SCION_BASE_MAP,
++    LLM_TENSOR_SCION_Q9_MAP,
++    LLM_TENSOR_SCION_BASE_VALID,
++    LLM_TENSOR_SCION_Q9_VALID,
++    LLM_TENSOR_SCION_GU_ADA,
++    LLM_TENSOR_SCION_GU_ADB,
++    LLM_TENSOR_SCION_DN_ADA,
++    LLM_TENSOR_SCION_DN_ADB,
+     LLM_TENSOR_FFN_DOWN_SHEXP,
+     LLM_TENSOR_FFN_GATE_SHEXP,
+     LLM_TENSOR_FFN_UP_SHEXP,
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index ab65bf592..8135f6807 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2943,6 +2943,152 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     return moe_out;
+ }
+ 
++
++ggml_tensor * llm_graph_context::build_moe_ffn_scion_native(
++         ggml_tensor * cur,
++         ggml_tensor * gate_inp,
++         ggml_tensor * gu_base,
++         ggml_tensor * dn_base,
++         ggml_tensor * gu_q9,
++         ggml_tensor * dn_q9,
++         ggml_tensor * gu_col,
++         ggml_tensor * gu_fold,
++         ggml_tensor * mu_x,
++         ggml_tensor * dn_col,
++         ggml_tensor * dn_fold,
++         ggml_tensor * mu_h,
++         ggml_tensor * base_map,
++         ggml_tensor * q9_map,
++         ggml_tensor * base_valid,
++         ggml_tensor * q9_valid,
++         ggml_tensor * gu_ada,
++         ggml_tensor * gu_adb,
++         ggml_tensor * dn_ada,
++         ggml_tensor * dn_adb,
++             int64_t   n_expert,
++             int64_t   n_expert_used,
++                bool   norm_w,
++               float   w_scale,
++                 int   il) const {
++    const int64_t n_embd   = cur->ne[0];
++    const int64_t n_tokens = cur->ne[1];
++
++    // router: softmax, top-k, renormalize weights (qwen4exp convention)
++    ggml_tensor * logits = build_lora_mm(gate_inp, cur); // [n_expert, n_tokens]
++    cb(logits, "ffn_moe_logits", il);
++    ggml_tensor * probs = ggml_soft_max(ctx0, logits);
++    cb(probs, "ffn_moe_probs", il);
++    ggml_tensor * selected_experts = ggml_argsort_top_k(ctx0, probs, n_expert_used); // [n_expert_used, n_tokens]
++    cb(selected_experts, "ffn_moe_topk", il);
++    probs = ggml_reshape_3d(ctx0, probs, 1, n_expert, n_tokens);
++    ggml_tensor * weights = ggml_get_rows(ctx0, probs, selected_experts); // [1, n_expert_used, n_tokens]
++    cb(weights, "ffn_moe_weights", il);
++    if (norm_w) {
++        weights = ggml_reshape_2d(ctx0, weights, n_expert_used, n_tokens);
++        ggml_tensor * weights_sum = ggml_sum_rows(ctx0, weights);
++        cb(weights_sum, "ffn_moe_weights_sum", il);
++        weights_sum = ggml_clamp(ctx0, weights_sum, 6.103515625e-5, INFINITY);
++        weights = ggml_div(ctx0, weights, weights_sum);
++        cb(weights, "ffn_moe_weights_norm", il);
++        weights = ggml_reshape_3d(ctx0, weights, 1, n_expert_used, n_tokens);
++    }
++    if (w_scale != 0.0f && w_scale != 1.0f) {
++        weights = ggml_scale(ctx0, weights, w_scale);
++    }
++
++    ggml_tensor * ids_flat = ggml_reshape_1d(ctx0, ggml_cont(ctx0, selected_experts), n_expert_used * n_tokens);
++
++    auto gather_side = [&](ggml_tensor * tab) -> ggml_tensor * {
++        const int64_t dim = tab->ne[0];
++        ggml_tensor * out = ggml_get_rows(ctx0, tab, ids_flat); // [dim, n_used*n_tokens]
++        return ggml_reshape_3d(ctx0, out, dim, n_expert_used, n_tokens);
++    };
++    auto gather_tab = [&](ggml_tensor * tab) -> ggml_tensor * {
++        ggml_tensor * tab2 = ggml_reshape_2d(ctx0, tab, 1, n_expert);
++        ggml_tensor * out = ggml_get_rows(ctx0, tab2, ids_flat); // [1, n_used*n_tokens]
++        return ggml_reshape_3d(ctx0, out, 1, n_expert_used, n_tokens);
++    };
++
++    ggml_tensor * x_rep  = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
++    ggml_tensor * x_full = ggml_repeat_4d(ctx0, x_rep, n_embd, n_expert_used, n_tokens, 1);
++
++    // ---- base bank: exact fold ternary (P = row_scale in block d) ----
++    ggml_tensor * ids_base = ggml_reshape_2d(ctx0, gather_tab(base_map), n_expert_used, n_tokens);
++    ggml_tensor * w_base   = ggml_mul(ctx0, weights, gather_tab(base_valid));
++
++    ggml_tensor * x_col = ggml_mul(ctx0, x_full, gather_side(gu_col)); // [n_embd, n_used, n_tokens]
++    ggml_tensor * gu    = ggml_mul_mat_id(ctx0, gu_base, x_col, ids_base); // [2*n_ff, n_used, n_tokens]
++    cb(gu, "scion_moe_gate_up", il);
++    {
++        ggml_tensor * mu_x2 = ggml_reshape_2d(ctx0, mu_x, n_embd, 1);
++        ggml_tensor * sx    = ggml_mul_mat(ctx0, mu_x2, cur); // [1, n_tokens]
++        sx = ggml_reshape_3d(ctx0, sx, 1, 1, n_tokens);
++        gu = ggml_add(ctx0, gu, ggml_mul(ctx0, gather_side(gu_fold), sx));
++        cb(gu, "scion_moe_gate_up_fold", il);
++    }
++    if (gu_ada != nullptr && gu_adb != nullptr) {
++        ggml_tensor * rgu = ggml_mul_mat_id(ctx0, gu_adb, x_rep, ids_base); // [R, n_used, n_tokens]
++        ggml_tensor * adg = ggml_mul_mat_id(ctx0, gu_ada, rgu, ids_base);   // [2*n_ff, n_used, n_tokens]
++        gu = ggml_add(ctx0, gu, adg);
++        cb(gu, "scion_moe_gate_up_adapter", il);
++    }
++    const int64_t n_ff = gu->ne[0] / 2;
++    ggml_tensor * gate = ggml_view_3d(ctx0, gu, n_ff, n_expert_used, n_tokens, gu->nb[1], gu->nb[2], 0);
++    ggml_tensor * up   = ggml_view_3d(ctx0, gu, n_ff, n_expert_used, n_tokens, gu->nb[1], gu->nb[2], n_ff * gu->nb[0]);
++    ggml_tensor * h    = ggml_swiglu_split(ctx0, gate, up);
++    cb(h, "scion_moe_swiglu", il);
++
++    ggml_tensor * h_col = ggml_mul(ctx0, h, gather_side(dn_col)); // [n_ff, n_used, n_tokens]
++    ggml_tensor * y     = ggml_mul_mat_id(ctx0, dn_base, h_col, ids_base); // [n_embd, n_used, n_tokens]
++    cb(y, "scion_moe_down", il);
++    {
++        ggml_tensor * hm = ggml_mul(ctx0, h, gather_side(mu_h)); // [n_ff, n_used, n_tokens]
++        ggml_tensor * sh = ggml_sum_rows(ctx0, hm); // [1, n_used, n_tokens]
++        y = ggml_add(ctx0, y, ggml_mul(ctx0, gather_side(dn_fold), sh));
++        cb(y, "scion_moe_down_fold", il);
++    }
++    if (dn_ada != nullptr && dn_adb != nullptr) {
++        ggml_tensor * rdn = ggml_mul_mat_id(ctx0, dn_adb, h, ids_base);    // [R, n_used, n_tokens]
++        ggml_tensor * add_ = ggml_mul_mat_id(ctx0, dn_ada, rdn, ids_base); // [n_embd, n_used, n_tokens]
++        y = ggml_add(ctx0, y, add_);
++        cb(y, "scion_moe_down_adapter", il);
++    }
++    y = ggml_mul(ctx0, y, w_base);
++
++    // ---- q9 bank: merged 9-level (TQ9_0), no epilogue ----
++    if (gu_q9 != nullptr && dn_q9 != nullptr) {
++        ggml_tensor * ids_q9 = ggml_reshape_2d(ctx0, gather_tab(q9_map), n_expert_used, n_tokens);
++        ggml_tensor * w_q9   = ggml_mul(ctx0, weights, gather_tab(q9_valid));
++        ggml_tensor * gu9    = ggml_mul_mat_id(ctx0, gu_q9, x_rep, ids_q9);
++        cb(gu9, "scion_moe_gate_up_q9", il);
++        ggml_tensor * gate9 = ggml_view_3d(ctx0, gu9, n_ff, n_expert_used, n_tokens, gu9->nb[1], gu9->nb[2], 0);
++        ggml_tensor * up9   = ggml_view_3d(ctx0, gu9, n_ff, n_expert_used, n_tokens, gu9->nb[1], gu9->nb[2], n_ff * gu9->nb[0]);
++        ggml_tensor * h9    = ggml_swiglu_split(ctx0, gate9, up9);
++        ggml_tensor * y9    = ggml_mul_mat_id(ctx0, dn_q9, h9, ids_q9);
++        cb(y9, "scion_moe_down_q9", il);
++        y9 = ggml_mul(ctx0, y9, w_q9);
++        y  = ggml_add(ctx0, y, y9);
++    }
++
++    ggml_build_forward_expand(gf, y);
++
++    ggml_tensor * cur_experts[LLAMA_MAX_EXPERTS] = { nullptr };
++    const uint32_t n_expert_used_il = (uint32_t) n_expert_used;
++    for (uint32_t i = 0; i < n_expert_used_il; ++i) {
++        cur_experts[i] = ggml_view_2d(ctx0, y, n_embd, n_tokens, y->nb[2], i * y->nb[1]);
++        ggml_build_forward_expand(gf, cur_experts[i]);
++    }
++    ggml_tensor * moe_out = cur_experts[0];
++    for (uint32_t i = 1; i < n_expert_used_il; ++i) {
++        moe_out = ggml_add(ctx0, moe_out, cur_experts[i]);
++        ggml_build_forward_expand(gf, moe_out);
++    }
++    if (n_expert_used_il == 1) {
++        moe_out = ggml_cont(ctx0, moe_out);
++    }
++    return moe_out;
++}
++
+ // input embeddings with optional lora
+ ggml_tensor * llm_graph_context::build_inp_embd(ggml_tensor * tok_embd, float tok_scale) const {
+     const int64_t n_embd_inp = hparams.n_embd_inp();
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index e1cfad8c4..613fd808d 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -1415,6 +1415,36 @@ struct llm_graph_context {
+              ggml_tensor * post_exp_norm = nullptr,
+                    float   post_exp_norm_eps = 1e-5f) const;
+ 
++    // Scion native mixed-precision ternary MoE (qwen4exp): base bank with
++    // separate fold epilogue + optional merged 9-level (TQ9_0) bank routed
++    // per expert by maps/valid masks.
++    ggml_tensor * build_moe_ffn_scion_native(
++             ggml_tensor * cur,
++             ggml_tensor * gate_inp,
++             ggml_tensor * gu_base,
++             ggml_tensor * dn_base,
++             ggml_tensor * gu_q9,
++             ggml_tensor * dn_q9,
++             ggml_tensor * gu_col,
++             ggml_tensor * gu_fold,
++             ggml_tensor * mu_x,
++             ggml_tensor * dn_col,
++             ggml_tensor * dn_fold,
++             ggml_tensor * mu_h,
++             ggml_tensor * base_map,
++             ggml_tensor * q9_map,
++             ggml_tensor * base_valid,
++             ggml_tensor * q9_valid,
++             ggml_tensor * gu_ada,
++             ggml_tensor * gu_adb,
++             ggml_tensor * dn_ada,
++             ggml_tensor * dn_adb,
++                 int64_t   n_expert,
++                 int64_t   n_expert_used,
++                    bool   norm_w,
++                   float   w_scale,
++                     int   il) const;
++
+     //
+     // inputs
+     //
+diff --git a/src/llama-model.h b/src/llama-model.h
+index d398e0736..2914a1e39 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -369,6 +369,23 @@ struct llama_layer {
+     struct ggml_tensor * ffn_down_exps     = nullptr;
+     struct ggml_tensor * ffn_up_exps       = nullptr;
+     struct ggml_tensor * ffn_gate_up_exps  = nullptr;
++    // Scion native mixed-precision ternary (qwen4exp): q9 bank + fold side tensors
++    struct ggml_tensor * ffn_gate_up_exps_q9 = nullptr;
++    struct ggml_tensor * ffn_down_exps_q9    = nullptr;
++    struct ggml_tensor * scion_gu_col        = nullptr;
++    struct ggml_tensor * scion_gu_fold       = nullptr;
++    struct ggml_tensor * scion_dn_col        = nullptr;
++    struct ggml_tensor * scion_dn_fold       = nullptr;
++    struct ggml_tensor * scion_mu_x          = nullptr;
++    struct ggml_tensor * scion_mu_h          = nullptr;
++    struct ggml_tensor * scion_base_map      = nullptr;
++    struct ggml_tensor * scion_q9_map        = nullptr;
++    struct ggml_tensor * scion_base_valid    = nullptr;
++    struct ggml_tensor * scion_q9_valid      = nullptr;
++    struct ggml_tensor * scion_gu_ada        = nullptr;
++    struct ggml_tensor * scion_gu_adb        = nullptr;
++    struct ggml_tensor * scion_dn_ada        = nullptr;
++    struct ggml_tensor * scion_dn_adb        = nullptr;
+     struct ggml_tensor * ffn_gate_inp_b    = nullptr;
+     struct ggml_tensor * ffn_gate_exps_b   = nullptr;
+     struct ggml_tensor * ffn_down_exps_b   = nullptr;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 6c72e23f5..62f1d2cd2 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -889,8 +889,47 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+             layer.ffn_down = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", il), { hparams.n_ff(il), n_embd }, flags);
+         } else {
+             layer.ffn_gate_inp  = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP,  "weight", il), { n_embd, n_expert }, flags);
+-            layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", il), { n_ff_exp, n_embd, n_expert }, flags);
+-            create_tensor_gate_up_exps(layer, il, n_embd, n_ff_exp, n_expert, flags);
++            const std::string scion_col_name = tn(LLM_TENSOR_SCION_GU_COL, "weight", il).str();
++            if (ml.get_tensor_meta(scion_col_name.c_str()) != nullptr) {
++                // Scion native mixed-precision ternary: variable-size base/q9 banks
++                const ggml_tensor * gu_meta = ml.get_tensor_meta(tn(LLM_TENSOR_FFN_GATE_UP_EXPS, "weight", il).str().c_str());
++                const ggml_tensor * dn_meta = ml.get_tensor_meta(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", il).str().c_str());
++                if (gu_meta == nullptr || dn_meta == nullptr) {
++                    throw std::runtime_error(format("blk.%d: native Scion layer missing base expert banks", il));
++                }
++                layer.ffn_gate_up_exps = create_tensor(tn(LLM_TENSOR_FFN_GATE_UP_EXPS, "weight", il),
++                    { gu_meta->ne[0], gu_meta->ne[1], gu_meta->ne[2] }, flags);
++                layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", il),
++                    { dn_meta->ne[0], dn_meta->ne[1], dn_meta->ne[2] }, flags);
++                const ggml_tensor * gu9_meta = ml.get_tensor_meta(tn(LLM_TENSOR_FFN_GATE_UP_EXPS_Q9, "weight", il).str().c_str());
++                if (gu9_meta != nullptr) {
++                    layer.ffn_gate_up_exps_q9 = create_tensor(tn(LLM_TENSOR_FFN_GATE_UP_EXPS_Q9, "weight", il),
++                        { gu9_meta->ne[0], gu9_meta->ne[1], gu9_meta->ne[2] }, flags);
++                    layer.ffn_down_exps_q9 = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS_Q9, "weight", il),
++                        { n_ff_exp, n_embd, gu9_meta->ne[2] }, flags);
++                }
++                layer.scion_gu_col  = create_tensor(tn(LLM_TENSOR_SCION_GU_COL, "weight", il),  { n_embd, n_expert }, flags);
++                layer.scion_gu_fold = create_tensor(tn(LLM_TENSOR_SCION_GU_FOLD, "weight", il), { 2 * n_ff_exp, n_expert }, flags);
++                layer.scion_dn_col  = create_tensor(tn(LLM_TENSOR_SCION_DN_COL, "weight", il),  { n_ff_exp, n_expert }, flags);
++                layer.scion_dn_fold = create_tensor(tn(LLM_TENSOR_SCION_DN_FOLD, "weight", il), { n_embd, n_expert }, flags);
++                layer.scion_mu_h    = create_tensor(tn(LLM_TENSOR_SCION_MU_H, "weight", il),    { n_ff_exp, n_expert }, flags);
++                layer.scion_mu_x    = create_tensor(tn(LLM_TENSOR_SCION_MU_X, "weight", il),    { n_embd }, flags);
++                layer.scion_base_map   = create_tensor(tn(LLM_TENSOR_SCION_BASE_MAP, "weight", il),   { n_expert }, flags);
++                layer.scion_q9_map     = create_tensor(tn(LLM_TENSOR_SCION_Q9_MAP, "weight", il),     { n_expert }, flags);
++                layer.scion_base_valid = create_tensor(tn(LLM_TENSOR_SCION_BASE_VALID, "weight", il), { n_expert }, flags);
++                layer.scion_q9_valid   = create_tensor(tn(LLM_TENSOR_SCION_Q9_VALID, "weight", il),   { n_expert }, flags);
++                const ggml_tensor * ad_meta = ml.get_tensor_meta(tn(LLM_TENSOR_SCION_GU_ADA, "weight", il).str().c_str());
++                if (ad_meta != nullptr) {
++                    const int64_t R = ad_meta->ne[0];
++                    layer.scion_gu_ada = create_tensor(tn(LLM_TENSOR_SCION_GU_ADA, "weight", il), { R, 2 * n_ff_exp, n_expert }, flags);
++                    layer.scion_gu_adb = create_tensor(tn(LLM_TENSOR_SCION_GU_ADB, "weight", il), { n_embd, R, n_expert }, flags);
++                    layer.scion_dn_ada = create_tensor(tn(LLM_TENSOR_SCION_DN_ADA, "weight", il), { R, n_embd, n_expert }, flags);
++                    layer.scion_dn_adb = create_tensor(tn(LLM_TENSOR_SCION_DN_ADB, "weight", il), { n_ff_exp, R, n_expert }, flags);
++                }
++            } else {
++                layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", il), { n_ff_exp, n_embd, n_expert }, flags);
++                create_tensor_gate_up_exps(layer, il, n_embd, n_ff_exp, n_expert, flags);
++            }
+ 
+             layer.ffn_gate_inp_shexp = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP_SHEXP, "weight", il), { n_embd }, flags);
+             layer.ffn_gate_shexp     = create_tensor(tn(LLM_TENSOR_FFN_GATE_SHEXP,     "weight", il), { n_embd, n_ff_shexp }, flags);
+@@ -3286,18 +3325,45 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
+     // the correction branch reads the MoE input, not the block output
+     ggml_tensor * ffn_in = cur;
+ 
+-    ggml_tensor * moe_out =
+-        build_moe_ffn(cur_full ? cur_full : cur,
++    ggml_tensor * moe_out = nullptr;
++    if (model.layers[il].scion_gu_col != nullptr) {
++        moe_out = build_moe_ffn_scion_native(
++            cur_full ? cur_full : cur,
+             model.layers[il].ffn_gate_inp,
+-            model.layers[il].ffn_up_exps,
+-            model.layers[il].ffn_gate_exps,
++            model.layers[il].ffn_gate_up_exps,
+             model.layers[il].ffn_down_exps,
+-            nullptr,
++            model.layers[il].ffn_gate_up_exps_q9,
++            model.layers[il].ffn_down_exps_q9,
++            model.layers[il].scion_gu_col,
++            model.layers[il].scion_gu_fold,
++            model.layers[il].scion_mu_x,
++            model.layers[il].scion_dn_col,
++            model.layers[il].scion_dn_fold,
++            model.layers[il].scion_mu_h,
++            model.layers[il].scion_base_map,
++            model.layers[il].scion_q9_map,
++            model.layers[il].scion_base_valid,
++            model.layers[il].scion_q9_valid,
++            model.layers[il].scion_gu_ada,
++            model.layers[il].scion_gu_adb,
++            model.layers[il].scion_dn_ada,
++            model.layers[il].scion_dn_adb,
+             n_expert, (int64_t) hparams.n_expert_used(il),
+-            LLM_FFN_SILU, true,
+-            hparams.expert_weights_scale,
+-            LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX, il,
+-            nullptr, model.layers[il].ffn_gate_up_exps);
++            true, hparams.expert_weights_scale, il);
++    } else {
++        moe_out =
++            build_moe_ffn(cur_full ? cur_full : cur,
++                model.layers[il].ffn_gate_inp,
++                model.layers[il].ffn_up_exps,
++                model.layers[il].ffn_gate_exps,
++                model.layers[il].ffn_down_exps,
++                nullptr,
++                n_expert, (int64_t) hparams.n_expert_used(il),
++                LLM_FFN_SILU, true,
++                hparams.expert_weights_scale,
++                LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX, il,
++                nullptr, model.layers[il].ffn_gate_up_exps);
++    }
+     cb(moe_out, "ffn_moe_out", il);
+ 
+     if (cur_full != nullptr) {

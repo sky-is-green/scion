@@ -763,6 +763,40 @@ def _encode_slice_lsq4(wf: torch.Tensor, group: int, iters: int = 8,
     return pack_ternary_codes(q), d16.squeeze(-1)
 
 
+def _encode_slice_lsq4_batch(wf: torch.Tensor, group: int, iters: int = 8,
+                             weights: torch.Tensor | None = None):
+    """Batched :func:`_encode_slice_lsq4` for an ``[E, rows, cols]`` bank.
+
+    ``weights`` is ``[E, cols]``; it broadcasts over rows. Used by the compact
+    training bank so the pod trains on the same 4-level codec the checkpoint
+    deploys, instead of the 3-level Lloyd bank.
+    """
+    shape = wf.shape
+    gv = wf.reshape(*shape[:-1], shape[-1] // group, group)
+    wv = None
+    if weights is not None:
+        wv = torch.as_tensor(weights, dtype=wf.dtype, device=wf.device)
+        if tuple(wv.shape) != (shape[0], shape[-1]):
+            raise ValueError(
+                f"weights shape {tuple(wv.shape)} != ({shape[0]}, {shape[-1]})")
+        # [E, 1, ng, group]: one importance vector per expert, broadcast over rows
+        wv = wv.reshape(shape[0], *([1] * (gv.dim() - 3)),
+                        gv.shape[-2], group)
+    d = gv.abs().amax(-1, keepdim=True).clamp_min(1e-8)
+    for _ in range(iters):
+        q = torch.clamp(torch.round(gv / d), -1, 2)
+        if wv is None:
+            num = (gv * q).sum(-1, keepdim=True)
+            den = (q * q).sum(-1, keepdim=True).clamp_min(1e-8)
+        else:
+            num = (wv * gv * q).sum(-1, keepdim=True)
+            den = (wv * q * q).sum(-1, keepdim=True).clamp_min(1e-8)
+        d = (num / den).clamp_min(1e-8)
+    d16 = d.half()
+    q = torch.clamp(torch.round(gv / d16.float().clamp_min(1e-12)), -1, 2)
+    return pack_ternary_codes(q), d16.squeeze(-1)
+
+
 def decode_ternary(codes: torch.Tensor, scales: torch.Tensor,
                    dtype: torch.dtype | None = None) -> torch.Tensor:
     """Decode packed 2-bit codes + fp16 group scales back to a dense tensor.
@@ -808,11 +842,14 @@ class CompactBank(nn.Module):
     @classmethod
     def from_tensor(cls, w: torch.Tensor, group: int = 128, kind: str = "lloyd",
                     scale_inv: torch.Tensor | None = None, block: int = FP8_BLOCK,
-                    chunk: int = 8) -> "CompactBank":
+                    chunk: int = 8, weights=None) -> "CompactBank":
         """Encode an ``[E, rows, cols]`` bank (fp8 with ``scale_inv`` or dense).
 
         Chunked over the expert dim so the encode transient stays small next to
-        the resident model.
+        the resident model. ``kind='lsq4'`` uses the 4-level Q2_0 encoder; its
+        ``weights`` are either ``[E, cols]`` or, for the fused gate/up bank, a
+        ``(gate, up)`` pair of ``[E, cols]`` tensors applied to the two row
+        halves separately.
         """
         w = w.detach()
         if w.dim() != 3:
@@ -832,7 +869,24 @@ class CompactBank(nn.Module):
                                     for i in range(part.shape[0])])
             else:
                 part = part.float()
-            c, a = _encode_slice(part, g, kind)
+            if kind == "lsq4":
+                if isinstance(weights, (tuple, list)):
+                    if len(weights) != 2:
+                        raise ValueError("fused gate/up weights must be a 2-tuple")
+                    half = part.shape[1] // 2
+                    wg = None if weights[0] is None else weights[0][s:s + chunk]
+                    wu = None if weights[1] is None else weights[1][s:s + chunk]
+                    c1, a1 = _encode_slice_lsq4_batch(part[:, :half], g, weights=wg)
+                    c2, a2 = _encode_slice_lsq4_batch(part[:, half:], g, weights=wu)
+                    c = torch.cat([c1, c2], dim=1)
+                    a = torch.cat([a1, a2], dim=1)
+                else:
+                    wp = None if weights is None else weights[s:s + chunk]
+                    c, a = _encode_slice_lsq4_batch(part, g, weights=wp)
+            else:
+                if weights is not None:
+                    raise ValueError("weights are only used by the lsq4 encoder")
+                c, a = _encode_slice(part, g, kind)
             codes[s:s + chunk] = c
             scales[s:s + chunk] = a
             del part
@@ -1075,6 +1129,12 @@ def compact_banks(model, args, work_device=None, verify: bool = False) -> int:
     use_gpu = (torch.cuda.is_available() and bool(dev_arg)
                and str(dev_arg).startswith("cuda"))
     enc_dev = dev_arg if use_gpu else None
+    kind = getattr(args, "bank_quant", "") or args.quant
+    imatrix = (_load_imatrix(args.bank_imatrix)
+               if getattr(args, "bank_imatrix", "") else {})
+    if kind == "lsq4" and not imatrix:
+        raise SystemExit("--bank-quant lsq4 requires --bank-imatrix "
+                         "(use the imatrix the checkpoint was exported with)")
 
     parked: dict = {}
     for layer in layers:
@@ -1103,9 +1163,24 @@ def compact_banks(model, args, work_device=None, verify: bool = False) -> int:
             si = getattr(m, name + "_scale_inv", None)
             w_e = w.to(enc_dev) if enc_dev is not None else w
             si_e = si.to(enc_dev) if (enc_dev is not None and si is not None) else si
-            bank = CompactBank.from_tensor(w_e, args.group, args.quant, si_e)
+            weights = None
+            if kind == "lsq4" and imatrix:
+                if name == "gate_up_proj":
+                    wg = imatrix.get(f"blk.{li}.ffn_gate_exps.weight")
+                    wu = imatrix.get(f"blk.{li}.ffn_up_exps.weight")
+                    if wg is None and wu is None:
+                        raise SystemExit(
+                            f"--bank-imatrix: missing blk.{li}.ffn_gate/up_exps.weight")
+                    weights = (wg, wu)
+                else:
+                    weights = imatrix.get(f"blk.{li}.ffn_down_exps.weight")
+                    if weights is None:
+                        raise SystemExit(
+                            f"--bank-imatrix: missing blk.{li}.ffn_down_exps.weight")
+            bank = CompactBank.from_tensor(w_e, args.group, kind, si_e,
+                                           weights=weights)
             if verify:
-                _verify_bank(bank, w_e, si_e, args.group, args.quant)
+                _verify_bank(bank, w_e, si_e, args.group, kind, weights=weights)
             setattr(m, "_compact_gu" if name == "gate_up_proj" else "_compact_dn",
                     bank.to(orig_dev))
             setattr(m, name,
@@ -1127,19 +1202,60 @@ def compact_banks(model, args, work_device=None, verify: bool = False) -> int:
 
 
 def _reference_bank_expert(w_e: torch.Tensor, si_e, group: int, kind: str,
-                           dtype: torch.dtype | None = None):
+                           dtype: torch.dtype | None = None, weights=None):
     """The ternary banker for one expert (the bit-equality target)."""
     wf = dequant_fp8_block(w_e, si_e) if si_e is not None else w_e.float()
+    if kind == "lsq4":
+        if isinstance(weights, (tuple, list)):
+            half = wf.shape[0] // 2
+            c1, a1 = _encode_slice_lsq4(wf[:half], group, weights=weights[0])
+            c2, a2 = _encode_slice_lsq4(wf[half:], group, weights=weights[1])
+            c = torch.cat([c1, c2], dim=0)
+            a = torch.cat([a1, a2], dim=0)
+        else:
+            c, a = _encode_slice_lsq4(wf, group, weights=weights)
+        return decode_ternary(c, a, dtype if dtype is not None else w_e.dtype)
     fn = ternary_absmean if kind == "absmean" else ternary_lloyd
     return fn(wf, group).to(dtype if dtype is not None else w_e.dtype)
 
 
-def _verify_bank(bank: CompactBank, w, si, group: int, kind: str) -> None:
+def _load_imatrix(path: str | Path) -> dict[str, torch.Tensor]:
+    """Load ``.in_sum2`` importance vectors from an imatrix GGUF or ``.npz``."""
+    p = str(path)
+    if p.endswith(".npz"):
+        with np.load(p) as z:
+            return {k: torch.from_numpy(np.asarray(z[k], dtype=np.float32))
+                    for k in z.files}
+    import gguf
+    r = gguf.GGUFReader(p)
+    out: dict[str, torch.Tensor] = {}
+    for t in r.tensors:
+        if t.name.endswith(".in_sum2"):
+            base = t.name[:-len(".in_sum2")]
+            out[base] = torch.from_numpy(
+                np.asarray(t.data, dtype=np.float32).copy())
+    if not out:
+        raise SystemExit(f"--bank-imatrix: no .in_sum2 tensors in {p}")
+    return out
+
+
+def _expert_weights(weights, e: int):
+    """Slice a per-expert weight table (or fused gate/up pair) for expert ``e``."""
+    if weights is None:
+        return None
+    if isinstance(weights, (tuple, list)):
+        return tuple(None if w is None else w[e] for w in weights)
+    return weights[e]
+
+
+def _verify_bank(bank: CompactBank, w, si, group: int, kind: str,
+                 weights=None) -> None:
     """Per-expert bit-equality of the decoded compact bank vs the current path."""
     out_dtype = bank.out_dtype
     for e in range(w.shape[0]):
         ref = _reference_bank_expert(w[e], None if si is None else si[e],
-                                     group, kind, out_dtype)
+                                     group, kind, out_dtype,
+                                     weights=_expert_weights(weights, e))
         got = bank.decode_expert(e)
         if not torch.equal(ref, got):
             diff = float((ref.float() - got.float()).abs().max())
@@ -3747,6 +3863,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--quant", choices=["absmean", "lloyd"], default="lloyd",
                     help="per-group scale rule for the frozen banks (lloyd = "
                          "deployable)")
+    ap.add_argument("--bank-quant", choices=["", "absmean", "lloyd", "lsq4"],
+                    default="",
+                    help="compact-bank scale rule; empty follows --quant. "
+                         "lsq4 selects the 4-level Q2_0 encoder")
+    ap.add_argument("--bank-imatrix", default="",
+                    help="imatrix GGUF or .npz with .in_sum2 vectors; weights the "
+                         "lsq4 bank scale solve (required for an S1-matched bank)")
     ap.add_argument("--compact-banks", action="store_true",
                     help="P2: store the frozen banks in deployed form (2-bit "
                          "codes + fp16 scale per group) and decode per-expert in "

@@ -115,6 +115,36 @@ def test_encode_decode_bit_equal_to_ternary_lloyd(shape, group):
     assert torch.equal(ref, got)     # bit-equal, not allclose
 
 
+def test_lsq4_batch_matches_per_expert():
+    torch.manual_seed(0)
+    E, R, C = 3, 4, 256
+    w = torch.randn(E, R, C)
+    wt = torch.rand(E, C) + 0.5
+    codes, scales = q4._encode_slice_lsq4_batch(w, 128, weights=wt)
+    rc, rs = [], []
+    for e in range(E):
+        c, a = q4._encode_slice_lsq4(w[e], 128, weights=wt[e])
+        rc.append(c)
+        rs.append(a)
+    assert torch.equal(codes, torch.stack(rc))
+    assert torch.equal(scales, torch.stack(rs))
+
+
+def test_lsq4_fused_gate_up_bank_matches_halves():
+    torch.manual_seed(1)
+    E, R, C = 3, 4, 128
+    w = torch.randn(E, 2 * R, C)
+    wg = torch.rand(E, C) + 0.1
+    wu = torch.rand(E, C) + 0.1
+    bank = q4.CompactBank.from_tensor(w, 128, "lsq4", weights=(wg, wu))
+    for e in range(E):
+        c1, a1 = q4._encode_slice_lsq4(w[e, :R], 128, weights=wg[e])
+        c2, a2 = q4._encode_slice_lsq4(w[e, R:], 128, weights=wu[e])
+        ref = q4.decode_ternary(torch.cat([c1, c2], dim=0),
+                                torch.cat([a1, a2], dim=0))
+        assert torch.equal(ref, bank.decode_expert(e))
+
+
 def test_encode_decode_matches_inplace_banker(args_ns):
     """The exact path the trainer uses: quantize_bank_chunked (lloyd)."""
     torch.manual_seed(1)
