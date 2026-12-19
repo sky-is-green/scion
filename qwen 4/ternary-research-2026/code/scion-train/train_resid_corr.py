@@ -276,6 +276,8 @@ def main():
     ap.add_argument("--kl-weight", type=float, default=1.0)
     ap.add_argument("--lr-branch", type=float, default=1e-3)
     ap.add_argument("--lr-router", type=float, default=1e-4)
+    ap.add_argument("--lr-half-at", type=int, default=0,
+                    help="halve the LR once at this (local, resumed-run) step")
     ap.add_argument("--no-router", action="store_true")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--eval-every", type=int, default=200)
@@ -370,6 +372,10 @@ def main():
             tot_kl += float(kl.detach())
             n += 1
             step += 1
+            if args.lr_half_at and step == args.lr_half_at:
+                for g in opt.param_groups:
+                    g["lr"] *= 0.5
+                print(f"LR halved at step {step}: {[g['lr'] for g in opt.param_groups]}", flush=True)
             if step % 10 == 0:
                 print(f"ep{ep} step{step} ce {tot_ce/n:.4f} kl {tot_kl/n:.4f} "
                       f"{time.time()-t0:.0f}s peak {torch.cuda.max_memory_allocated()/1e9:.2f}GB",
