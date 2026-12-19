@@ -14,8 +14,8 @@ from pathlib import Path
 
 URL = "http://127.0.0.1:1241/v1/chat/completions"
 import os
-PROBS = Path(os.environ.get("REASON_PROBS", "/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/facet-reasoning-problems.json"))
-OUT = Path(os.environ.get("REASON_OUT", "/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/facet-reasoning-corpus.json"))
+PROBS = Path(os.environ.get("REASON_PROBS", "work/scion-train-qwen4-2026-12/s1/facet-reasoning-problems.json"))
+OUT = Path(os.environ.get("REASON_OUT", "work/scion-train-qwen4-2026-12/s1/facet-reasoning-corpus.json"))
 
 
 def post(body, timeout=900):

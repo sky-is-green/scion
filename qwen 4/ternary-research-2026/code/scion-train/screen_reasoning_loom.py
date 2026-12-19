@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 URL = "http://127.0.0.1:1241/v1/chat/completions"
-ITEMS = Path("/home/penis/Desktop/work/scion/qwen 4/eval/qwen4-hard-v1/reasoning.jsonl")
+ITEMS = Path("work/scion/qwen 4/eval/qwen4-hard-v1/reasoning.jsonl")
 IDX = [int(x) for x in sys.argv[1].split(",")]
 MAXTOK = int(sys.argv[2]) if len(sys.argv) > 2 else 2048
 OUT = sys.argv[3] if len(sys.argv) > 3 else ""

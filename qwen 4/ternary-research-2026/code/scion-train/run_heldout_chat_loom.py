@@ -6,7 +6,7 @@ import urllib.request
 from pathlib import Path
 
 URL = "http://127.0.0.1:1241/v1/chat/completions"
-CORPUS = Path("/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/facet-corpus.json")
+CORPUS = Path("work/scion-train-qwen4-2026-12/s1/facet-corpus.json")
 OUT = sys.argv[1] if len(sys.argv) > 1 else ""
 MAXTOK = int(sys.argv[2]) if len(sys.argv) > 2 else 1024
 

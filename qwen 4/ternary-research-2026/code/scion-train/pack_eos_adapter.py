@@ -12,7 +12,7 @@ from pathlib import Path
 
 import torch
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))
 

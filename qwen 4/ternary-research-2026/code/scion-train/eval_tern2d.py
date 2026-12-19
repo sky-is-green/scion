@@ -11,7 +11,7 @@ from pathlib import Path
 os.environ["HIP_VISIBLE_DEVICES"] = "1"
 import torch
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))
@@ -24,7 +24,7 @@ from qwen4exp_proxy import _q4_text_config, patch_indexer  # noqa: E402
 from train_eos_recovery import load_sequences  # noqa: E402
 from transformers import AutoTokenizer  # noqa: E402
 
-PACKED_EOS = "/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/packed-base-32k-fold-eos"
+PACKED_EOS = "work/scion-train-qwen4-2026-12/s1/packed-base-32k-fold-eos"
 
 
 def summ_str(name, r):

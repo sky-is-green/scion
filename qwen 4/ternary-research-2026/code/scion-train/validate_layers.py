@@ -26,7 +26,7 @@ from transformers.masking_utils import (create_causal_mask,
 from transformers.models.qwen4_exp.modeling_qwen4_exp import (
     Qwen4ExpTextDecoderLayer, Qwen4ExpTextRotaryEmbedding)
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 REPO = WORK / "scion/qwen 3.8/moe"
 CALIB = Path(__file__).parent

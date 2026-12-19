@@ -5,7 +5,7 @@ import random
 from fractions import Fraction
 from pathlib import Path
 
-OUT = Path("/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/facet-hard-problems.json")
+OUT = Path("work/scion-train-qwen4-2026-12/s1/facet-hard-problems.json")
 
 
 def gen(seed=777):

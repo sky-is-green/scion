@@ -1,7 +1,7 @@
 """Apply Scion native mixed-precision MoE graph/loader patch to loom-scion-absorb."""
 from pathlib import Path
 
-ROOT = Path("/home/penis/Desktop/work/loom-scion-absorb")
+ROOT = Path("work/loom-scion-absorb")
 
 def edit(rel, old, new, count=1):
     p = ROOT / rel

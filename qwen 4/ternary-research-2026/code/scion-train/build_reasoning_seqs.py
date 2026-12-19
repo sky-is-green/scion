@@ -6,10 +6,11 @@ effort high) + reasoning + </think> + content + EOS.
 Writes s1/reasoning-cache-seqs.json.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 sys.path.insert(0, str(WORK / "scion/qwen 3.8/moe"))
 from transformers import AutoTokenizer  # noqa: E402
 

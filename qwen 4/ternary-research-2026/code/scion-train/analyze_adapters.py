@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 path = Path(sys.argv[1] if len(sys.argv) > 1 else
-            "/home/penis/Desktop/work/scion-train-qwen4-2026-12/calib/s1-adapters-full.log")
+            "work/scion-train-qwen4-2026-12/calib/s1-adapters-full.log")
 rows = []
 cur = None
 for line in path.read_text(errors="ignore").splitlines():

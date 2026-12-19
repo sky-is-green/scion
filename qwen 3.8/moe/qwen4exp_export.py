@@ -1000,7 +1000,7 @@ class Exporter:
 
         if il in getattr(self, "fp16_layers", set()):
             # Exact BF16 experts as F16 tensors (standard graph path; no side tensors).
-            bf16_dir = Path("/home/penis/Desktop/work/models-qwen4/qwen4-35b-bf16")
+            bf16_dir = Path(os.environ.get("SCION_WORK", "work")) / "models-qwen4/qwen4-35b-bf16"
             bidx = json.loads((bf16_dir / "model.safetensors.index.json").read_text())["weight_map"]
             from safetensors import safe_open as _so
 

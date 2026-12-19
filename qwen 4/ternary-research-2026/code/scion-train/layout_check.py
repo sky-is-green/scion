@@ -9,7 +9,7 @@ os.environ.setdefault("HIP_VISIBLE_DEVICES", "")
 import torch
 from safetensors import safe_open
 
-WORK = "/home/penis/Desktop/work"
+WORK = "Desktop/work"
 sys.path.insert(0, f"{WORK}/scion/qwen 3.8/moe")
 from scion_vq2_probe import load_expert  # FP8 per-expert loader
 

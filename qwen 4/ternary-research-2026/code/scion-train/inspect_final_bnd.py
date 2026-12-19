@@ -8,7 +8,7 @@ from pathlib import Path
 os.environ["HIP_VISIBLE_DEVICES"] = "1"
 import torch
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))

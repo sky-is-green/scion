@@ -19,7 +19,7 @@ import torch
 import torch.nn as nn
 from safetensors import safe_open
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))

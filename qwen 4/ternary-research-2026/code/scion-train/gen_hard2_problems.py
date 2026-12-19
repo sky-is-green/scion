@@ -4,7 +4,7 @@ import math
 import random
 from pathlib import Path
 
-OUT = Path("/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/facet-hard2-problems.json")
+OUT = Path("work/scion-train-qwen4-2026-12/s1/facet-hard2-problems.json")
 
 
 def gen(seed=4242):

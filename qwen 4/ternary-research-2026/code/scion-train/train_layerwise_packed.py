@@ -9,6 +9,7 @@ Saves layerXX-adapter.pt state dicts (gu_A/gu_B/dn_A/dn_B fp32).
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import random
 import sys
@@ -18,7 +19,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))
 

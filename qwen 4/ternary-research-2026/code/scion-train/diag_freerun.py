@@ -23,7 +23,7 @@ from safetensors import safe_open
 from transformers.models.qwen4_exp.modeling_qwen4_exp import (
     Qwen4ExpTextModel, Qwen4ExpTextRotaryEmbedding, _build_layer_multipliers)
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 REPO = WORK / "scion/qwen 3.8/moe"
 CALIB = Path(__file__).parent

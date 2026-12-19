@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 URL = "http://127.0.0.1:1241/v1/chat/completions"
-OUT = Path("/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/facet-corpus.json")
+OUT = Path("work/scion-train-qwen4-2026-12/s1/facet-corpus.json")
 
 DIAG_32 = [
     "What is the capital of France?", "What is 2 + 2?", "What is 7 * 6?",

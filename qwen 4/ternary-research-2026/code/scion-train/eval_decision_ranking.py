@@ -17,7 +17,7 @@ os.environ["HIP_VISIBLE_DEVICES"] = "1"
 import torch
 import torch.nn.functional as F
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB))
@@ -35,8 +35,8 @@ from transformers import AutoTokenizer  # noqa: E402
 from transformers.activations import ACT2FN  # noqa: E402
 
 THINK_END = 248069
-PACKED_EOS = "/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/packed-base-32k-fold-eos"
-CKPT = "/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/eos-recovery-ptqfull/layer39-ptqfull-step104.pt"
+PACKED_EOS = "work/scion-train-qwen4-2026-12/s1/packed-base-32k-fold-eos"
+CKPT = "work/scion-train-qwen4-2026-12/s1/eos-recovery-ptqfull/layer39-ptqfull-step104.pt"
 N_SEQS = 8
 
 

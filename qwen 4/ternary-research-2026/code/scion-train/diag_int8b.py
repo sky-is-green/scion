@@ -4,7 +4,7 @@ import json, os, sys
 from pathlib import Path
 os.environ["HIP_VISIBLE_DEVICES"] = "1"
 import torch
-WORK = Path("/home/penis/Desktop/work"); BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
+WORK = Path(os.environ.get("SCION_WORK", "work")); BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 CALIB = Path(__file__).parent
 sys.path.insert(0, str(CALIB)); sys.path.insert(0, str(WORK / "scion/qwen 3.8/moe"))
 from diag_freerun import build_model, gen_cached

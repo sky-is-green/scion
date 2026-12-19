@@ -31,7 +31,7 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 BF16 = WORK / "models-qwen4/qwen4-35b-bf16"
 PLE_Q4 = WORK / "models-qwen4/Facet-Qwen4-35B-A4B-table-PLE.gguf"
 OUT = WORK / "scion-train-qwen4-2026-12/s1/ternary"

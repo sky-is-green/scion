@@ -105,9 +105,9 @@ def eval_loss(tr, files, chunk):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--layer", type=int, required=True)
-    ap.add_argument("--cache", default="/home/penis/Desktop/work/scion-train-qwen4-2026-12/teacher-cache")
-    ap.add_argument("--base", default="/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/ternary-adapters")
-    ap.add_argument("--out", default="/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/recovered")
+    ap.add_argument("--cache", default="work/scion-train-qwen4-2026-12/teacher-cache")
+    ap.add_argument("--base", default="work/scion-train-qwen4-2026-12/s1/ternary-adapters")
+    ap.add_argument("--out", default="work/scion-train-qwen4-2026-12/s1/recovered")
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--chunk", type=int, default=2048)
     ap.add_argument("--max-windows", type=int, default=0)

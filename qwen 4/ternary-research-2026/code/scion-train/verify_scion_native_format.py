@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-WORK = Path("/home/penis/Desktop/work")
+WORK = Path(os.environ.get("SCION_WORK", "work"))
 CALIB = WORK / "scion-train-qwen4-2026-12/calib"
 MOE = WORK / "scion/qwen 3.8/moe"
 sys.path.insert(0, str(CALIB))

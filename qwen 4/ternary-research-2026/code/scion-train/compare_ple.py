@@ -6,8 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-OURS = "/home/penis/Desktop/work/scion-train-qwen4-2026-12/s1/scion-32k-fold-ptqfull-f16.gguf"
-FACET = "/home/penis/Desktop/work/models-qwen4/Facet-Qwen4-35B-A4B-small-IQ2_XS-IQ2_S.gguf"
+OURS = "work/scion-train-qwen4-2026-12/s1/scion-32k-fold-ptqfull-f16.gguf"
+FACET = "work/models-qwen4/Facet-Qwen4-35B-A4B-small-IQ2_XS-IQ2_S.gguf"
 
 
 def read_str(f):

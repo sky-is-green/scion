@@ -5,7 +5,7 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
-WORK = "/home/penis/Desktop/work"
+WORK = "Desktop/work"
 BF16 = f"{WORK}/models-qwen4/qwen4-35b-bf16"
 TERN = f"{WORK}/scion-train-qwen4-2026-12/s1/ternary/layer00.pt"
 sys.path.insert(0, f"{WORK}/scion/qwen 3.8/moe")
