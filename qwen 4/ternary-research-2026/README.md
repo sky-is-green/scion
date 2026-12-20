@@ -107,12 +107,17 @@ the panel on these artifacts would not change any decision.
 
 ## Artifacts
 
-- GGUFs (distill-b10, mixed-a05): HF model repo
-  `SkyIsNotGreen/scion-qwen4-ternary-native`. Run with the Loom
+- GGUFs (distill-b10, mixed-a05, residual-r64-g3432): HF model repo
+  `SkyIsNotGreen/scion-qwen4-ternary-native` (with `SHA256SUMS.txt`). Run with the Loom
   `scion-native-ternary` branch, expert_used_count default (8) from file
-  metadata.
+  metadata. `scion-native-40l-resid-r64-g3432.gguf` is the residual-correction
+  experiment model behind negative #9.
 - Checkpoints (distill checkpoint, decision-score tensors):
   dataset repo `checkpoints/`.
+- Residual-correction artifacts (screens e0/g3432, histories, checkpoints
+  `ckpt-e0-g572.pt` / `ckpt-best-g2288.pt` / `ckpt-g3432.pt` /
+  `legacy-ckpt-g3432.pt`, training logs, manifest): dataset repo
+  `resid-corr/`.
 - Runtime patch: `code/loom-patch/scion-native.patch`, also committed on
   `sky-is-green/loom-llama.cpp` branch `scion-native-ternary`.
 

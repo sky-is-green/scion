@@ -105,9 +105,9 @@ Canonical copy: this file in
    hard-reasoning computation; corrections restore calibration only.
    No further local or pod runs planned. Credible remaining paths are
    weight-changing (STE trit-unfreezing R2, or ternary training from
-   scratch), lab/pod-scale; scoped in SCION-R2-PLAN.md. Artifacts kept:
-   s1/resid-corr-r64-*/ (ckpts, history, screens),
-   s1/scion-native-40l-resid-r64-g3432.gguf, calib/train_resid_corr.py.
+   scratch), lab/pod-scale; scoped in SCION-R2-PLAN.md. Residual
+   artifacts published: g3432 GGUF -> HF model repo; checkpoints, screens,
+   histories, logs -> HF dataset `resid-corr/`; scripts in scion repo.
 2. **E19 is closed negative.** Do not start E20 without a real-activation probe
    or a funded recovery plan.
 3. **Training plan:** `SCION-TRAINING-PLAN.md` proposes an own Apache-2.0
