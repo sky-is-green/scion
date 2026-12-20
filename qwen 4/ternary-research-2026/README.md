@@ -116,6 +116,49 @@ the panel on these artifacts would not change any decision.
   evidence (8 GB ternary matching 17.8 GB Q4_K_M) shows trained-ternary
   works. Full 35B from scratch is lab-scale ($0.5–2M compute).
 
+## Training a 35B MoE on one 20 GB card
+
+The local residual-correction pilot (S1-075…080) trains Qwen4-35B-A3B on a
+single 20 GB RX 7900 XT: the display card is untouched. It fits because the
+base model is frozen and compressed, and only a thin set of corrections is
+trained — not by fine-tuning 35B parameters.
+
+| on the card | size |
+|---|---:|
+| Expert banks, base-3 packed ternary (32.2B params, ~1.7 bits/weight incl. scales/fold) | ~6.8 GB |
+| Non-expert body (GDN + sparse attention, shared experts, routers, norms, embed/head), BF16 | ~5.6 GB |
+| **Model as built** (measured: `built packed … peak 12.64 GB`) | **12.6 GB** |
+| Trainable: rank-64 residual-stream branches (26.2M) + router deltas (21.0M), fp32 weights + grads + AdamW moments | ~0.8 GB |
+| Activations (gradient-checkpointed, window 512) + transient unpack buffers | ~3.0 GB |
+| **Peak measured** (fast path, `--fast`, S1-080) | **~16.4 GB** |
+
+- **Experts stay packed.** They live in VRAM as uint8 base-3 codes + fp16
+  scales; a dequantized BF16 copy would be ~64 GB, so it is never
+  materialised as a whole. Only a 32-expert chunk is unpacked to bf16 per
+  layer and freed immediately.
+- **Only corrections get gradients.** Experts, attention, base routers,
+  norms, embeddings and the head are `requires_grad=False`; the 47.2M
+  branch/router parameters are the only ones with gradients and AdamW state.
+  Backward still runs through the whole network to get gradients w.r.t. the
+  residual stream, but no weight gradients or optimizer state exist for the
+  frozen 35B base.
+- **Gradient checkpointing trades compute for memory.** Only layer-boundary
+  activations are kept; each layer's forward is recomputed during backward.
+  (Dropping checkpointing OOMed at 19.3 GB, S1-078.)
+- **The PLE n-gram table is not resident.** Rows are gathered from SSD on
+  demand, so the multi-GB table never goes on the card.
+- **Compute is 3B-active anyway.** Per token only 8 of 256 experts per layer
+  run. The original bottleneck was the Python per-expert trit-unpack loop
+  (GPU util 33%, ~15 tok/s); replacing it with batched LUT unpack + padded
+  bf16 `torch.bmm` chunks gave 7.4× on the expert layer and 2.1× end-to-end
+  (S1-078, S1-079).
+- **The 106 GB BF16 source is read layer-by-layer at build time** and is
+  never needed resident in VRAM.
+
+The same trade explains the tight margins: the 12.6 GB base dominates, so
+every extra stash on the card (for example holding all 256 unpacked experts
+for backward, 1.6 GB) pushes it near OOM.
+
 ## Reproduce (essentials)
 
 Hardware used: 2× RX 7900 XT 20 GB (one card only), 30 GB RAM.
