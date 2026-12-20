@@ -6,8 +6,9 @@
 
 Post-hoc ternarization of Qwen4-35B-A3B can be made to chat, terminate,
 and do arithmetic perfectly (receipts in the bundle). It cannot be
-made to reason hard — I measured that eight different ways, and the
-failure localizes to the ternary experts themselves. The remaining
+made to reason hard — I measured that nine different ways, including
+the residual-stream correction recipe that worked on the earlier Scion
+releases, and the failure localizes to the ternary experts themselves. The remaining
 works are known and scoped below. They are also, plainly, **lab-level**:
 the compute and data budgets required are out of reach for one person
 testing theories and ideas on a homelab (two consumer GPUs, one spare
@@ -30,7 +31,7 @@ what was established cheaply and what the next steps actually cost.
 - Centered 32k GPTQ conversion (PPL 4.989) and base-3 packing (1.585 bpw)
 - Termination recovery to perfect chat scores (24/24 held-out stops)
 - Decision-gradient allocation method (validated out-of-sample)
-- Eight measured negative results that save whoever comes next
+- Nine measured negative results that save whoever comes next
   the same months (see README)
 - A frozen panel protocol with baselines (Facet small 50/100,
   Facet quality 55/100) ready to grade any successor artifact

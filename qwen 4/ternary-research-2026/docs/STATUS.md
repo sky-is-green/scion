@@ -1,7 +1,8 @@
 # Qwen4 / Scion status
 
-**Updated:** 2026-12-19
-**Phase:** PAUSED and published (S1-063…069). Canonical copy: this file in
+**Updated:** 2026-12-20
+**Phase:** CLOSED — post-hoc line finished and published (S1-063…083).
+Canonical copy: this file in
 `sky-is-green/scion` (`qwen 4/ternary-research-2026/docs/STATUS.md`).
 **Plan:** [`SCION-PLAN.md`](SCION-PLAN.md) is the single authoritative plan.
 **Rules:** `~/Desktop/system-rules.md` read this session.
@@ -91,27 +92,22 @@
 
 ## Next action
 
-1. **LOCAL RESIDUAL-CORRECTION RUN TO PLATEAU (S1-075…082; local work).**
-   Ported the Qwen3.8/FlashNext correction recipe to Qwen4 (rank-64
-   residual-stream branches on attn out_proj + MoE block output; fp32
-   router deltas; output-KD on mixed+hard2). Fast path (FastFoldExperts:
-   chunked LUT unpack + padded bf16 bmm) cut expert layer 7.4x and
-   end-to-end 2.1x; final continuation ran to global ~3432 steps in 8.3 h
-   at 16.7 GB peak (expandable_segments, chunk 32).
-   Likelihood: mixed KL 0.272->0.184 (e0)->0.155 (g3432); hard2 KL
-   0.525->0.301->0.272 (best 0.262 at g2288) — diminishing returns after
-   ~2.3k steps, matching the v1 plateau at 3-4k.
-   Behavior: e0 Loom screens MATH500 3/6 stop 1/6 correct, hard 0/3;
-   g3432 MATH500 2/6 stop 1/6 correct (algebra/1837 x=5; other stop
-   wrong), hard 0/3 @8192; smoke 6/6; heldout chat 24/24. Best MATH500
-   artifact remains mixed-a05 (2/6 correct). Corrections improved
-   likelihood but not capability — local evidence does not justify pod
-   spend for this recipe at rank 64.
-   Next local options: rank-128/256 arm (capacity), more/better data,
-   or native hybrid precision; otherwise reassess. Artifacts:
-   s1/resid-corr-r64-e1plus/ (ckpt, ckpt-best, history, screens),
-   s1/scion-native-40l-resid-r64-g3432.gguf, calib/train_resid_corr.py
-   (+ build_hard2_seqs, convert_resid_ckpt, screen_pytorch_resid, diags).
+1. **CLOSED: post-hoc recovery line (S1-075…083; local work finished
+   2026-12-20).** The final local test ported the Qwen3.8/FlashNext
+   residual-stream correction recipe (rank-64 branches + fp32 router
+   deltas, output-KD on mixed+hard2) and trained to global ~3,432 steps
+   (8.3 h, 16.7 GB peak). Held-out likelihood improved substantially
+   (mixed KL 0.272→0.155, hard2 KL 0.525→0.262 best / 0.272 final) but
+   behavior plateaued: MATH500 screen 1/6 correct (2/6 stops), hard
+   @8192 0/3 caps, smoke 6/6, heldout 24/24. Best MATH500 artifact remains
+   mixed-a05 (2/6). Evidence across nine post-hoc routes is consistent:
+   ternary codes of an MoE not trained ternary do not retain
+   hard-reasoning computation; corrections restore calibration only.
+   No further local or pod runs planned. Credible remaining paths are
+   weight-changing (STE trit-unfreezing R2, or ternary training from
+   scratch), lab/pod-scale; scoped in SCION-R2-PLAN.md. Artifacts kept:
+   s1/resid-corr-r64-*/ (ckpts, history, screens),
+   s1/scion-native-40l-resid-r64-g3432.gguf, calib/train_resid_corr.py.
 2. **E19 is closed negative.** Do not start E20 without a real-activation probe
    or a funded recovery plan.
 3. **Training plan:** `SCION-TRAINING-PLAN.md` proposes an own Apache-2.0

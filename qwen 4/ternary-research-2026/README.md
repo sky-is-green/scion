@@ -27,10 +27,11 @@ calibration-scale recovery.** The credible paths are (a) trit-unfreezing
 STE recovery at 10–30M-token scale, or (b) ternary training from the
 beginning. This repo contains the full evidence trail, the runtime, and
 the scoped plan for both. Pod-scale work is paused (lab-level budgets,
-out of reach on this homelab; see `docs/LAB-OUTREACH.md`); local work
-resumed 2026-12-19 with the ported residual-correction pilot
-(S1-075/076: held-out KL halved, MATH500 screen 1/6 correct, hard still
-0/3).
+out of reach on this homelab; see `docs/LAB-OUTREACH.md`). A final local
+test ported the residual-stream correction recipe that worked on the
+Qwen3.8/FlashNext releases (S1-075…082): it halved held-out KL on hard2
+but left MATH500 at 1/6 correct and hard items at 0/3 — the post-hoc
+recovery line is closed.
 
 ## Headline numbers
 
@@ -41,6 +42,7 @@ resumed 2026-12-19 with the ported residual-correction pilot
 | + EOS recovery (fold, ternarized) | 5.008 | 11/20 raw | 8/8 free-run | 1/6 correct | 0/3 |
 | + reasoning adapters α0.5 | ~5.3 | 10/12 | 24/24 | 2/6 correct | 0/3 |
 | + end-to-end distill (b1.0) | (Loom 7.99†) | 12/12 | 24/24 | 0/6 correct | 0/3 |
+| + residual-stream corrections + router deltas (r64, g3432) | — | — | 24/24 | 1/6 correct | 0/3 |
 
 \* BF16 on the 200×512 harness; † Loom fixed-slice harness (Facet small
 5.37, PTQ1_0 exports 9.4–9.6 on the same harness). Panel bars: Facet
@@ -80,6 +82,16 @@ the panel on these artifacts would not change any decision.
    beyond the trained width.
 8. **Decoding penalties** break verbatim loops but produce wandering, not
    answers. Sampling doesn't rescue termination either.
+9. **Residual-stream corrections + router deltas — the recipe that worked
+   on the earlier releases — also plateau on Qwen4.** Ported faithfully
+   (rank-64 zero-init branches on attention out_proj and MoE block output,
+   fp32 router deltas, output-KD on mixed + hard2) and trained to global
+   step 3,432 (v1 plateau window): held-out hard2 KL 0.525→0.262 best /
+   0.272 final, mixed KL 0.272→0.155; but MATH500 screen stayed at 1/6
+   correct (2/6 stops) and AIME/HMMT at 0/3 @8192 (all capped). The
+   corrections repaired calibration/routing, not the lost computation;
+   recovering hard reasoning requires changing the expert weights (STE
+   trit-unfreezing or ternary training from the beginning).
 
 ## What works (keep)
 
