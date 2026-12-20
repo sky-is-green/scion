@@ -91,23 +91,27 @@
 
 ## Next action
 
-1. **LOCAL RESIDUAL-CORRECTION PILOT RUN (S1-075/076; local work resumed by user).**
-   Ported the proven Qwen3.8/FlashNext correction recipe to Qwen4: rank-64
-   residual-stream branches (attn out_proj + MoE block output) + fp32 router
-   deltas, trained with output-KD on mixed + hard2 (170k train tokens, 512
-   windows, ~3 h/epoch on the spare card, peak 16.6 GB). Epoch 0 (lr 1e-4
-   branch / 1e-5 router): held-out mixed KL 0.2715->0.1844, hard2 KL
-   0.5254->0.3010 (CE 0.650->0.333). Exported native GGUF (13.0 GB, f16
-   branches + trained routers); screens: smoke 6/6, heldout 23/24,
-   MATH500 3/6 stop / 1/6 correct (x=5), hard @8192 0/3 caps; PyTorch
-   cached screen cap1024 1/6 stop (same x=5 item). Behavior modest (between
-   distill-b10 and mixed-a05), hard reasoning unmoved. Epoch 1 not run
-   (paused at epoch boundary to gate). Export gotcha fixed: model_dir needs
-   symlinks shards/, vocab.json, merges.txt, tokenizer.json, chat_template.jinja.
-   Next local options: resume epoch 1 (~3 h, $0) to see if held-out trend
-   continues; rank 128/256 arm; native-fidelity gap 0.14-0.28 logits noted.
-   Files: s1/resid-corr-r64-lr1e4/, calib/train_resid_corr.py (+ build_hard2_seqs,
-   convert_resid_ckpt, parity_resid, screen_pytorch_resid).
+1. **LOCAL RESIDUAL-CORRECTION RUN TO PLATEAU (S1-075…082; local work).**
+   Ported the Qwen3.8/FlashNext correction recipe to Qwen4 (rank-64
+   residual-stream branches on attn out_proj + MoE block output; fp32
+   router deltas; output-KD on mixed+hard2). Fast path (FastFoldExperts:
+   chunked LUT unpack + padded bf16 bmm) cut expert layer 7.4x and
+   end-to-end 2.1x; final continuation ran to global ~3432 steps in 8.3 h
+   at 16.7 GB peak (expandable_segments, chunk 32).
+   Likelihood: mixed KL 0.272->0.184 (e0)->0.155 (g3432); hard2 KL
+   0.525->0.301->0.272 (best 0.262 at g2288) — diminishing returns after
+   ~2.3k steps, matching the v1 plateau at 3-4k.
+   Behavior: e0 Loom screens MATH500 3/6 stop 1/6 correct, hard 0/3;
+   g3432 MATH500 2/6 stop 1/6 correct (algebra/1837 x=5; other stop
+   wrong), hard 0/3 @8192; smoke 6/6; heldout chat 24/24. Best MATH500
+   artifact remains mixed-a05 (2/6 correct). Corrections improved
+   likelihood but not capability — local evidence does not justify pod
+   spend for this recipe at rank 64.
+   Next local options: rank-128/256 arm (capacity), more/better data,
+   or native hybrid precision; otherwise reassess. Artifacts:
+   s1/resid-corr-r64-e1plus/ (ckpt, ckpt-best, history, screens),
+   s1/scion-native-40l-resid-r64-g3432.gguf, calib/train_resid_corr.py
+   (+ build_hard2_seqs, convert_resid_ckpt, screen_pytorch_resid, diags).
 2. **E19 is closed negative.** Do not start E20 without a real-activation probe
    or a funded recovery plan.
 3. **Training plan:** `SCION-TRAINING-PLAN.md` proposes an own Apache-2.0
