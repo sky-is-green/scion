@@ -33,8 +33,10 @@ tags:
 > quant chip reads **`TQ1_0`**; the actual container is `TQ1_0_g128`.
 > See [`CONTAINER-NAMES.md`](https://github.com/sky-is-green/scion/blob/scion-test/docs/CONTAINER-NAMES.md).
 
-> **Research artifacts (2026-12), not releases.** These are the two best
-> endpoints of a post-hoc ternarization study on Qwen4-35B-A3B. Chat and
+> **Research artifacts (2026-12), not releases.** The research artifacts of
+> a post-hoc ternarization study on Qwen4-35B-A3B: the two best recovery
+> endpoints (distill-b10, mixed-a05) plus the final residual-correction
+> experiment model (r64, g3432). Chat and
 > arithmetic screens are perfect; hard reasoning fails (MATH500 screen
 > ≤2/6, AIME/HMMT 0/3). The study's conclusion is that post-hoc
 > ternarization of a non-ternary MoE plateaus — see
@@ -53,7 +55,7 @@ tags:
 
 # Scion-Native-Ternary-Qwen4-35B-A3B: post-hoc ternary experts in a native Loom format
 
-Two native-format GGUFs from post-hoc ternarization of Qwen4-35B-A3B:
+Native-format GGUFs from post-hoc ternarization of Qwen4-35B-A3B:
 centered GPTQ ternary experts (base-3 packing, 1.585 bpw payload) with
 the rank-1 fold kept separate and exact in the graph, plus two different
 recovery trainings on top — end-to-end distillation (distill-b10) and
@@ -112,9 +114,10 @@ so the result can be checked without redoing the conversion.
 | :--- | ---: | :--- |
 | `scion-native-40l-distill-b10-TQ1_0-g128.gguf` | 12.96 GB | ternary base + EOS adapters + end-to-end distillation (blend 1.0). Best chat/arithmetic screens. |
 | `scion-native-40l-mixed-a05-TQ1_0-g128.gguf` | 14.76 GB | ternary base + all-layer reasoning adapters (α=0.5, mixed corpus). Best MATH500 screen (2/6). |
-| `SHA256SUMS.txt` | — | hashes for the two model files |
+| `scion-native-40l-resid-r64-g3432.gguf` | 13.01 GB | ternary base + rank-64 residual-stream branches (attn out_proj + MoE block output, 80 f16 pairs) + 40 trained routers, output-KD to step 3,432. Documents the closed post-hoc line: held-out KL improves, behavior does not. |
+| `SHA256SUMS.txt` | — | hashes for the three model files |
 
-Both files need the Facet PLE table (10.56 GB host shard, separate repo:
+All files need the Facet PLE table (10.56 GB host shard, separate repo:
 `SkyIsNotGreen/Facet-Qwen4-35B-A4B`, file
 `Facet-Qwen4-35B-A4B-table-PLE.gguf`) loaded with `--ple`.
 
@@ -127,7 +130,9 @@ hf download SkyIsNotGreen/scion-qwen4-ternary-native \
 sha256sum -c --ignore-missing SHA256SUMS.txt   # verifies whichever of the two you downloaded
 ```
 
-Swap `distill-b10` for `mixed-a05` for the adapter variant.
+Swap `distill-b10` for `mixed-a05` for the adapter variant, or for
+`scion-native-40l-resid-r64-g3432.gguf` for the residual-correction
+experiment model.
 
 ## Quickstart
 
@@ -166,14 +171,22 @@ One RX 7900 XT (20 GB), Loom `scion-native-ternary` build. Greedy screens
 unless noted; full outputs are in the
 [dataset repo](https://huggingface.co/datasets/SkyIsNotGreen/scion-qwen4-ternary-data).
 
-| screen | distill-b10 | mixed-a05 |
-| :--- | ---: | ---: |
-| smoke chat (6) | 6/6 stop | 5/6 stop |
-| held-out chat stops (24) | 24/24 | 23/24 |
-| held-out arithmetic (12) | 12/12 | 11/12 |
-| MATH500 screen (6, greedy @4096) | 0/6 correct | 2/6 correct |
-| hard AIME/HMMT (@8192, greedy) | 0/3 | 0/3 |
+| screen | distill-b10 | mixed-a05 | resid-r64-g3432 |
+| :--- | ---: | ---: | ---: |
+| smoke chat (6) | 6/6 stop | 5/6 stop | 6/6 stop |
+| held-out chat stops (24) | 24/24 | 23/24 | 24/24 |
+| held-out arithmetic (12) | 12/12 | 11/12 | — |
+| MATH500 screen (6, greedy @4096) | 0/6 correct | 2/6 correct | 1/6 correct (2/6 stop) |
+| hard AIME/HMMT (@8192, greedy) | 0/3 | 0/3 | 0/3 |
 
+- **Residual-correction model (r64, g3432):** rank-64 zero-init
+  branches on attention out_proj and MoE block output + fp32 router
+  deltas, trained with CE + KL(top-64 teacher) on the mixed corpus
+  (97.5k tokens) + hard2 traces (73k train tokens) to global step 3,432.
+  Held-out: mixed CE 0.2450 / KL 0.1553; hard2 CE 0.3286 / KL 0.2715
+  (best hard2 KL 0.2623 at step 2,288). The likelihood gain did not
+  transfer to hard reasoning (negative #9 in the research write-up);
+  the model is included so the negative can be re-run in Loom.
 - **Decode speed:** 20.9 tok/s on GPU vs 5.7 tok/s CPU fallback (native
   TQ1_0_g128 vec-dot kernels), same top tokens as CPU.
 - **Bit-parity:** Loom logprobs match the PyTorch reference to ~0.01–0.1;
