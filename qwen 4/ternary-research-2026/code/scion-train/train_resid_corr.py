@@ -175,7 +175,7 @@ class FastFoldExperts(TrainableFoldExperts):
         gu_fold = self.gu_fold_v if hasattr(self, "gu_fold_v") else None
         dn_fold = self.dn_fold_v if hasattr(self, "dn_fold_v") else None
         final_ext = torch.zeros((T + 1, H), dtype=torch.float32, device=dev)
-        C = 64
+        C = 32
         for e0 in range(0, G, C):
             e1 = min(e0 + C, G)
             Cc = e1 - e0
